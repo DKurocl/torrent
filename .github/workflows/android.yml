@@ -1,0 +1,35 @@
+name: Android
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Verify selective BitTorrent download over loopback
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/swarm-test"
+          cd "$RUNNER_TEMP/swarm-test"
+          base=https://repo.maven.apache.org/maven2/org/libtorrent4j
+          curl -fsSLo lt.jar "$base/libtorrent4j/2.1.0-39/libtorrent4j-2.1.0-39.jar"
+          echo "f3cc58c318c7bcb680c9e20fd69695dd149602f33ccd953f932790dc771a4e35  lt.jar" | sha256sum -c -
+          curl -fsSLo lt-linux.jar "$base/libtorrent4j-linux/2.1.0-39/libtorrent4j-linux-2.1.0-39.jar"
+          echo "4b68d9fcc4e7a7599daec660e87382ea4edb958e19ddda791ca8e7d6c119e835  lt-linux.jar" | sha256sum -c -
+          unzip -q lt-linux.jar 'lib/x86_64/*'
+          python3 "$GITHUB_WORKSPACE/tests/swarm/fixture.py"
+          javac -cp lt.jar -d . "$GITHUB_WORKSPACE/tests/swarm/Loopback.java"
+          java -Djava.library.path=lib/x86_64 -cp .:lt.jar Loopback
+      - run: gradle testDebugUnitTest assemblePreview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Torrent-Pixel
+          path: app/build/outputs/apk/preview/*.apk

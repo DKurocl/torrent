@@ -11,7 +11,7 @@ fun mime(path: String) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(
 class Exporter(private val store: Store) {
     fun copy(task: Task, checkActive: () -> Unit, report: (Long) -> Unit) {
         val root = DocumentFile.fromTreeUri(store.context, Uri.parse(task.folder))
-        check(root != null && root.canWrite()) { "Folder unavailable. Restore folder access and retry." }
+        check(root != null && root.isDirectory) { "Folder unavailable. Restore folder access and retry." }
         val parent = store.stage(task.id).canonicalFile
         val dirs = mutableMapOf("" to root)
         var done = 0L

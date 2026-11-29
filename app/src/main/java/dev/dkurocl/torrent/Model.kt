@@ -15,7 +15,7 @@ data class Entry(val index: Int, val path: String, val size: Long, val uri: Stri
 data class Draft(val bytes: ByteArray, val name: String, val entries: List<Entry>)
 data class Task(val id: String, val name: String, val category: Category, val folder: String,
     val files: List<Entry>, val phase: Phase, val error: String = "", val verified: Boolean = false) {
-    val size get() = files.sumOf { it.size }
+    val size = files.sumOf { it.size }
 }
 data class Meter(val id: String, val bytes: Long, val total: Long, val speed: Int = 0)
 val Phase.active get() = this in listOf(Phase.Queued, Phase.Downloading, Phase.Moving)
@@ -47,6 +47,7 @@ private class QueueDb(context: Context) : SQLiteOpenHelper(context, "queue.db", 
             }
         }
     }
+    fun delete(id: String) { writableDatabase.delete("job", "id=?", arrayOf(id)) }
     fun write(task: Task, previous: Task?) {
         val db = writableDatabase
         db.beginTransaction()
@@ -71,7 +72,7 @@ private class QueueDb(context: Context) : SQLiteOpenHelper(context, "queue.db", 
     }
 }
 
-class Store private constructor(val context: Context) {
+class Store internal constructor(val context: Context) {
     val prefs = context.getSharedPreferences("torrent", Context.MODE_PRIVATE)
     private val db = QueueDb(context)
     val tasks = MutableStateFlow(db.load())
@@ -84,6 +85,22 @@ class Store private constructor(val context: Context) {
         if (old === updated) return
         db.write(updated, old)
         tasks.value = tasks.value.map { if (it.id == id) updated else it }
+    }
+    private var runningId: String? = null
+    @Synchronized fun claim(id: String): Boolean {
+        if (runningId != null || tasks.value.none { it.id == id && it.phase.active }) return false
+        runningId = id
+        return true
+    }
+    @Synchronized fun release(id: String) {
+        if (runningId == id) runningId = null
+        if (tasks.value.none { it.id == id }) dir(id).deleteRecursively()
+    }
+    @Synchronized fun remove(id: String) {
+        if (tasks.value.none { it.id == id && !it.phase.active }) return
+        db.delete(id)
+        tasks.value = tasks.value.filterNot { it.id == id }
+        if (runningId != id) dir(id).deleteRecursively()
     }
     @Synchronized fun add(draft: Draft, files: List<Entry>, category: Category, folder: String) {
         require(files.isNotEmpty() && folder.isNotBlank())

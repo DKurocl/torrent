@@ -31,12 +31,13 @@ internal fun parseFeed(data: ByteArray): List<Hit> {
     val item = mutableMapOf<String,String>()
     var inItem = false
     var rss = false
+    var itemsSeen = 0
     parser.contentHandler = object : DefaultHandler() {
         override fun startElement(uri: String, local: String, q: String, attr: Attributes) {
             body.setLength(0)
             when (local.lowercase()) {
                 "rss", "rdf" -> rss = true
-                "item" -> { item.clear(); inItem = true }
+                "item" -> { item.clear(); inItem = true; itemsSeen++ }
                 "enclosure" -> if (inItem) attr.getValue("url")?.let { item["enclosure"] = it }
                 "attr" -> if (inItem) attr.getValue("name")?.let { k -> attr.getValue("value")?.let { item[k.lowercase()] = it } }
             }
@@ -61,6 +62,7 @@ internal fun parseFeed(data: ByteArray): List<Hit> {
     }
     parser.parse(InputSource(ByteArrayInputStream(data)))
     require(rss) { "Source returned an unsupported feed" }
+    check(itemsSeen == 0 || hits.isNotEmpty()) { "The feed no longer provides usable download links" }
     return hits.distinctBy { it.link }
 }
 private fun archive(query: String): List<Hit> {

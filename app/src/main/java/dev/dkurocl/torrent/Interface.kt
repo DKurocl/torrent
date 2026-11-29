@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -74,7 +77,7 @@ internal fun amount(value: Long): String {
         val title = when { vm.adding -> "Add torrent"; settings -> "Settings"; else -> vm.screen }
         Scaffold(containerColor = colors.surface, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
             if (!vm.adding && !settings) NavigationBar(containerColor = colors.surfaceContainer) {
-                listOf("Transfers" to Icons.Default.List, "Search" to Icons.Default.Search).forEach { (tab, icon) ->
+                listOf("Transfers" to Icons.AutoMirrored.Filled.List, "Search" to Icons.Default.Search).forEach { (tab, icon) ->
                     NavigationBarItem(selected = vm.screen == tab, onClick = { vm.screen = tab },
                         icon = { Icon(icon, null) }, label = { Text(tab) })
                 }
@@ -107,6 +110,7 @@ internal fun amount(value: Long): String {
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 ctx.startActivity(intent)
             } catch (_: android.content.ActivityNotFoundException) { vm.message = "No app can open this file." }
+            catch (_: SecurityException) { vm.message = "Folder access has changed. Check the file in your download folder." }
         }
         opened?.let { task ->
             if (task.files.size == 1) LaunchedEffect(task.id) { opened = null; openFile(task.files.first()) }
@@ -129,10 +133,8 @@ internal fun amount(value: Long): String {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = page)) {
             Surface(shape = RoundedCornerShape(32.dp), color = colors.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.Start) {
-                    Surface(color = colors.primary, shape = RoundedCornerShape(25.dp, 25.dp, 12.dp, 25.dp)) {
-                        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_transfer), null, Modifier.padding(18.dp).size(32.dp), tint = colors.onPrimary)
-                    }
-                    Spacer(Modifier.height(42.dp))
+                    FolderArtwork()
+                    Spacer(Modifier.height(18.dp))
                     Text("No transfers yet", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(8.dp))
                     Text("Add a magnet link or open a torrent file.", style = MaterialTheme.typography.bodyLarge)
@@ -140,9 +142,11 @@ internal fun amount(value: Long): String {
                     Button(onClick = { vm.adding = true }) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Add torrent") }
                 }
             }
-            TextButton(onClick = { vm.screen = "Search" }, modifier = Modifier.padding(top = 8.dp)) {
-                Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp)); Text("Search torrents")
-            }
+            Spacer(Modifier.height(24.dp))
+            Text("Download folders", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(10.dp))
+            FolderRows(vm, folder)
+            Spacer(Modifier.height(16.dp))
         }
         return
     }
@@ -160,6 +164,7 @@ internal fun amount(value: Long): String {
     }
 }
 @Composable private fun TaskCard(task: Task, vm: TorrentModel, repair: () -> Unit, open: () -> Unit) {
+    var confirmRemove by remember { mutableStateOf(false) }
     val working = task.phase == Phase.Downloading || task.phase == Phase.Moving
     val meter = if (working) vm.store.meter.collectAsState().value?.takeIf { it.id == task.id } else null
     Surface(shape = RoundedCornerShape(if (working) 28.dp else 18.dp),
@@ -183,10 +188,16 @@ internal fun amount(value: Long): String {
                 FilledTonalButton(onClick = { if (task.phase == Phase.Ready) open() else vm.toggle(task) }) {
                     Text(when { task.phase == Phase.Ready -> "Open"; task.phase.active -> "Pause"; task.phase == Phase.Failed -> "Retry"; else -> "Resume" })
                 }
-                if (task.phase == Phase.Failed) TextButton(onClick = repair) { Text("Change folder") }
+                if (task.phase == Phase.Failed) TextButton(onClick = repair) { Text("Folder") }
+                if (!task.phase.active) TextButton(onClick = { confirmRemove = true }) { Text("Remove") }
             }
         }
     }
+    if (confirmRemove) AlertDialog(onDismissRequest = { confirmRemove = false },
+        title = { Text("Remove transfer?") }, text = { Text("This removes the transfer and its temporary files. Files already saved in your folder are kept.") },
+        confirmButton = { TextButton(onClick = { confirmRemove = false; vm.remove(task) }) { Text("Remove") } },
+        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } })
+
 }
 
 @Composable private fun AddPane(vm: TorrentModel, pickFile: () -> Unit, pickFolder: () -> Unit, start: () -> Unit) {
@@ -258,6 +269,17 @@ internal fun amount(value: Long): String {
                 trailingIcon = { IconButton(onClick = submit, enabled = vm.query.isNotBlank()) { Icon(Icons.Default.Search, "Search") } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }))
         }
+        if (vm.query.isBlank() && vm.history.isNotEmpty()) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Recent searches", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    TextButton(onClick = vm::clearHistory) { Text("Clear") }
+                }
+            }
+            items(vm.history, key = { "recent:$it" }) { term ->
+                TextButton(onClick = { vm.query = term; submit() }) { Text(term) }
+            }
+        }
         if (vm.searching) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (vm.searched.isBlank()) item {
             Text("Search Internet Archive and your RSS source.", color = colors.onSurfaceVariant,
@@ -287,15 +309,7 @@ internal fun amount(value: Long): String {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = page),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Download folders", style = MaterialTheme.typography.titleMedium, color = colors.primary)
-        Category.entries.forEach { group ->
-            Surface(onClick = { folder(group, null) }, shape = RoundedCornerShape(16.dp), color = colors.surfaceContainer) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text(group.name, style = MaterialTheme.typography.titleMedium)
-                    Text(vm.folders[group]?.takeIf { it.isNotEmpty() }?.let(::folderLabel) ?: "Choose folder",
-                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                }
-            }
-        }
+        FolderRows(vm, folder)
         Spacer(Modifier.height(16.dp))
         Text("Search source", style = MaterialTheme.typography.titleMedium, color = colors.primary)
         OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("RSS search URL") },
@@ -305,5 +319,56 @@ internal fun amount(value: Long): String {
             if (url != DEFAULT_FEED) TextButton(onClick = { url = DEFAULT_FEED }) { Text("Use default") }
         }
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable private fun FolderRows(vm: TorrentModel, choose: (Category, String?) -> Unit) {
+    Category.entries.forEachIndexed { index, group ->
+        val top = if (index == 0) 22.dp else 5.dp
+        val bottom = if (index == Category.entries.lastIndex) 22.dp else 5.dp
+        Surface(onClick = { choose(group, null) }, shape = RoundedCornerShape(top, top, bottom, bottom),
+            color = colors.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(androidx.compose.ui.res.painterResource(when (group) {
+                    Category.Series -> R.drawable.ic_series
+                    Category.Movies -> R.drawable.ic_movies
+                    Category.Other -> R.drawable.ic_folder
+                }), null, tint = colors.onSurfaceVariant)
+                Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                    Text(group.name, style = MaterialTheme.typography.titleMedium)
+                    Text(vm.folders[group]?.takeIf { it.isNotEmpty() }?.let(::folderLabel) ?: "Choose folder",
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_chevron), "Choose ${group.name} folder",
+                    modifier = Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable private fun FolderArtwork() {
+    val palette = colors
+    Box(Modifier.fillMaxWidth().height(84.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.size(width = 112.dp, height = 76.dp)) {
+            Canvas(Modifier.matchParentSize().rotate(-7f)) {
+                val w = size.width; val h = size.height
+                val folder = Path().apply {
+                    moveTo(w * .05f, h * .25f)
+                    quadraticTo(w * .05f, h * .14f, w * .14f, h * .14f)
+                    lineTo(w * .39f, h * .14f); lineTo(w * .50f, h * .28f); lineTo(w * .84f, h * .28f)
+                    quadraticTo(w * .93f, h * .28f, w * .93f, h * .41f)
+                    lineTo(w * .93f, h * .84f); lineTo(w * .05f, h * .84f); close()
+                }
+                drawPath(folder, palette.primary)
+            }
+            Box(Modifier.align(Alignment.Center).rotate(7f).size(76.dp, 46.dp)
+                .background(palette.tertiaryContainer, RoundedCornerShape(8.dp)))
+            Box(Modifier.align(Alignment.BottomCenter).rotate(-5f).size(98.dp, 42.dp)
+                .background(palette.primary, RoundedCornerShape(7.dp, 8.dp, 12.dp, 12.dp)),
+                contentAlignment = Alignment.Center) {
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_transfer), null,
+                    modifier = Modifier.size(23.dp), tint = palette.onPrimary)
+            }
+        }
     }
 }

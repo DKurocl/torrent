@@ -22,7 +22,7 @@ import java.io.File
 class AndroidFlowTest {
     @Test fun persistsDestinationSnapshotAndExportCheckpoint() {
         val app = RuntimeEnvironment.getApplication()
-        val store = Store.get(app)
+        val store = Store(app)
         val file = Entry(1, "Series/02.mkv", 100)
         val draft = Draft(byteArrayOf(3, 4), "Season", listOf(file))
         val original = "content://test/tree/series"
@@ -57,7 +57,7 @@ class AndroidFlowTest {
             assertTrue(root.isShown)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             root.draw(Canvas(bitmap))
-            val out = File("build/reports/pixel/Transfers.png").apply { parentFile.mkdirs() }
+            val out = File("build/reports/pixel/Transfers.png").apply { parentFile!!.mkdirs() }
             out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             assertTrue(out.length() > 4000)
         }

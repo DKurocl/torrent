@@ -46,11 +46,15 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf("")
     var folders by mutableStateOf(Category.entries.associateWith { store.prefs.getString(it.name, "") ?: "" })
     var feed by mutableStateOf(store.prefs.getString("feed", DEFAULT_FEED) ?: DEFAULT_FEED)
+    var history by mutableStateOf(org.json.JSONArray(store.prefs.getString("recent", "[]")).let { rows ->
+        List(rows.length()) { rows.getString(it) }
+    })
     var query by mutableStateOf("")
     var searched by mutableStateOf("")
     var searching by mutableStateOf(false)
     var results by mutableStateOf(emptyList<SourceResults>())
     private var previewJob: Job? = null
+    @OptIn(ExperimentalCoroutinesApi::class)
     private val previewDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var searchJob: Job? = null
     fun closeAdd() {
@@ -117,6 +121,8 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     fun runSearch() {
         val term = query.trim()
         if (term.isEmpty()) return
+        history = (listOf(term) + history.filterNot { it.equals(term, ignoreCase = true) }).take(6)
+        store.prefs.edit().putString("recent", org.json.JSONArray(history).toString()).apply()
         searchJob?.cancel()
         val endpoint = feed
         results = emptyList(); searching = true; searched = term
@@ -124,6 +130,13 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
             try { search(term, endpoint) { results = results + it } }
             finally { if (isActive) searching = false }
         }
+    }
+    fun clearHistory() {
+        history = emptyList()
+        store.prefs.edit().remove("recent").apply()
+    }
+    fun remove(task: Task) {
+        viewModelScope.launch(Dispatchers.IO) { store.remove(task.id) }
     }
     fun saveFeed(url: String): Boolean {
         return try {

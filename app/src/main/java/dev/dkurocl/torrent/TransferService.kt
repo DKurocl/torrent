@@ -17,6 +17,7 @@ class TransferService : Service() {
     private var worker: Job? = null
     private var latestStart = 0
     private var lastNotice = 0L
+    private var noticeState: Triple<String, Phase, Int>? = null
     override fun onBind(intent: Intent?) = null
     override fun onCreate() {
         super.onCreate()
@@ -24,7 +25,10 @@ class TransferService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStart = startId
-        startForeground(NOTICE, notification(null, null))
+        if (worker?.isActive != true) {
+            startForeground(NOTICE, notification(null, null))
+            noticeState = null
+        }
         if (intent?.action == PAUSE) {
             val id = intent.getStringExtra("id")
             if (id != null) store.change(id) { if (it.phase.active) it.copy(phase = Phase.Paused) else it }
@@ -32,7 +36,9 @@ class TransferService : Service() {
         if (worker?.isActive != true) worker = scope.launch {
             while (true) {
                 val next = store.tasks.value.firstOrNull { it.phase.active } ?: break
-                withContext(Dispatchers.IO) { runTransfer(next) }
+                withContext(Dispatchers.IO) {
+                    if (store.claim(next.id)) try { runTransfer(next) } finally { store.release(next.id) }
+                }
             }
             store.meter.value = null
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -77,30 +83,49 @@ class TransferService : Service() {
         val priorities = Array(info.numFiles()) { if (it in selected) Priority.DEFAULT else Priority.IGNORE }
         val directory = store.stage(task.id).apply { mkdirs() }
         val session = SessionManager()
+        val resumeFile = File(store.dir(task.id), "resume")
+        var activeHandle: TorrentHandle? = null
+        var finished = false
+        var lastSnapshot = SystemClock.elapsedRealtime()
         try {
             session.start()
             session.startDht()
-            session.download(info, directory, null, priorities, null, torrent_flags_t())
+            session.download(info, directory, resumeFile.takeIf { it.isFile }, priorities, null, torrent_flags_t())
             var missing = 0
             while (true) {
                 checkActive()
-                val handle = session.find(info.infoHash())
+                val handle = activeHandle ?: session.find(info.infoHash())
                 if (handle != null && handle.isValid) {
-                    val status = handle.status()
+                    activeHandle = handle
+                    val status = handle.status(true)
                     check(!status.errorCode().isError) { status.errorCode().message }
                     update(task.copy(phase = Phase.Downloading),
                         Meter(task.id, status.totalWantedDone(), task.size, status.downloadPayloadRate()))
-                    if (status.isFinished && status.totalWantedDone() >= task.size) break
+                    if (status.isFinished && status.totalWantedDone() >= task.size) {
+                        finished = true
+                        break
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastSnapshot >= 90_000 && handle.needSaveResumeData()) {
+                        saveResume(session, handle, resumeFile)
+                        lastSnapshot = now
+                    }
                 } else { check(++missing < 30) { "Could not start the torrent session" } }
                 delay(1000)
             }
-        } finally { session.stop() }
+        } finally {
+            try {
+                if (!finished) activeHandle?.takeIf { it.isValid }?.let { saveResume(session, it, resumeFile) }
+            } finally { session.stop() }
+        }
     }
     private fun update(task: Task, meter: Meter, force: Boolean = false) {
         store.meter.value = meter
         val now = SystemClock.elapsedRealtime()
-        if (force || now - lastNotice >= 2000) {
+        val state = Triple(task.id, task.phase, percent(meter.bytes, meter.total))
+        if (force || (state != noticeState && now - lastNotice >= 2000)) {
             manager.notify(NOTICE, notification(task, meter))
+            noticeState = state
             lastNotice = now
         }
     }

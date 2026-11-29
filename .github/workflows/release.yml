@@ -1,0 +1,45 @@
+name: Publish release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/distribution.json']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-torrent
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install signature tooling
+        run: |
+          echo 'apksigcopier==1.1.1 --hash=sha256:0834bb7d6f3607bb0994cf8cd2e26b8f0c9d481e13b75872e0fa9cec052e519b' > "$RUNNER_TEMP/signing.txt"
+          python -m pip install --only-binary=:all: --require-hashes --no-deps -r "$RUNNER_TEMP/signing.txt"
+      - name: Verify tested build and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          spec=.github/distribution.json
+          run=$(jq -er '.run' "$spec")
+          source=$(jq -er '.source' "$spec")
+          version=$(jq -er '.version' "$spec")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$source" =~ ^[0-9a-f]{40}$ && "$run" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$source" \
+            '.path == ".github/workflows/android.yml" and .event == "push" and .head_branch == "main" and .head_sha == $sha and .conclusion == "success"' > /dev/null
+          gh run download "$run" --name Torrent-unsigned --dir "$RUNNER_TEMP/input"
+          asset="Torrent-$version-arm64-v8a.apk"
+          python scripts/release.py apply "$RUNNER_TEMP/input/app-release-unsigned.apk" "$RUNNER_TEMP/$asset"
+          tag="v$version"
+          if gh release view "$tag" --json assets > "$RUNNER_TEMP/existing.json"; then
+            expected="sha256:$(jq -r .signed_sha256 "$spec")"
+            jq -e --arg name "$asset" --arg digest "$expected" '.assets | any(.name == $name and .digest == $digest)' "$RUNNER_TEMP/existing.json"
+          else
+            gh release create "$tag" "$RUNNER_TEMP/$asset" --target "$source" --latest --title "Torrent $version" --notes-file ".github/notes/$tag.md"
+          fi

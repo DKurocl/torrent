@@ -1,5 +1,9 @@
 name: Android
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    paths-ignore: ['.github/distribution.json']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -28,8 +32,8 @@ jobs:
           python3 "$GITHUB_WORKSPACE/tests/swarm/fixture.py"
           javac -cp lt.jar -d . "$GITHUB_WORKSPACE/tests/swarm/Loopback.java"
           java -Djava.library.path=lib/x86_64 -cp .:lt.jar Loopback
-      - run: gradle testDebugUnitTest assemblePreview
+      - run: gradle testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: Torrent-Pixel
-          path: app/build/outputs/apk/preview/*.apk
+          name: Torrent-unsigned
+          path: app/build/outputs/apk/release/*-unsigned.apk

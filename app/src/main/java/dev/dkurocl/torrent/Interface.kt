@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,12 +77,17 @@ internal fun amount(value: Long): String {
         BackHandler(enabled = vm.adding || settings || vm.screen == "Search") {
             when { vm.adding -> vm.closeAdd(); settings -> settings = false; else -> vm.screen = "Transfers" }
         }
+        val screens = rememberSaveableStateHolder()
         val title = when { vm.adding -> "Add torrent"; settings -> "Settings"; else -> vm.screen }
         Scaffold(containerColor = colors.surface, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
-            if (!vm.adding && !settings) NavigationBar(containerColor = colors.surfaceContainer) {
+            AnimatedVisibility(visible = !vm.adding && !settings,
+                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
+                NavigationBar(containerColor = colors.surfaceContainer) {
                 listOf("Transfers" to Icons.AutoMirrored.Filled.List, "Search" to Icons.Default.Search).forEach { (tab, icon) ->
                     NavigationBarItem(selected = vm.screen == tab, onClick = { vm.screen = tab },
                         icon = { Icon(icon, null) }, label = { Text(tab) })
+                }
                 }
             }
         }, floatingActionButton = {
@@ -90,17 +98,33 @@ internal fun amount(value: Long): String {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 Row(Modifier.fillMaxWidth().padding(start = page, end = 12.dp, top = 12.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Medium)
+                    Crossfade(title, modifier = Modifier.weight(1f), animationSpec = tween(140), label = "Page heading") { heading ->
+                        Text(heading, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Medium)
+                    }
                     IconButton(onClick = {
                         when { vm.adding -> vm.closeAdd(); settings -> settings = false; else -> settings = true }
                     }) { if (vm.adding || settings) Icon(Icons.Default.Close, "Close") else Icon(Icons.Default.Settings, "Settings") }
                 }
-                when {
-                    vm.adding -> AddPane(vm, { file.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*")) },
-                        { folder(vm.category, null) }, { permission.launch(Manifest.permission.POST_NOTIFICATIONS); vm.enqueue() })
-                    settings -> Preferences(vm, folder)
-                    vm.screen == "Search" -> SearchPane(vm)
-                    else -> Transfers(vm, folder) { opened = it }
+                AnimatedContent(
+                    targetState = title,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        val forward = targetState == "Search" || targetState == "Settings" || targetState == "Add torrent"
+                        val direction = if (forward) 1 else -1
+                        (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { direction * it / 18 })
+                            .togetherWith(fadeOut(tween(100)) + slideOutHorizontally(tween(160)) { -direction * it / 28 })
+                    },
+                    label = "Page transition"
+                ) { screen ->
+                    screens.SaveableStateProvider(screen) {
+                        when (screen) {
+                            "Add torrent" -> AddPane(vm, { file.launch(arrayOf("*/*")) },
+                                { folder(vm.category, null) }, { permission.launch(Manifest.permission.POST_NOTIFICATIONS); vm.enqueue() })
+                            "Settings" -> Preferences(vm, folder)
+                            "Search" -> SearchPane(vm)
+                            else -> Transfers(vm, folder) { opened = it }
+                        }
+                    }
                 }
             }
         }
@@ -158,25 +182,42 @@ internal fun amount(value: Long): String {
             if (items.isEmpty()) continue
             item { Text("$name · ${items.size}", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.titleSmall, color = colors.primary) }
             items(items, key = { it.id }) { task ->
-                TaskCard(task, vm, { folder(task.category, task.id) }, { open(task) })
+                TaskCard(task, vm, { folder(task.category, task.id) }, { open(task) }, Modifier.animateItem())
             }
         }
     }
 }
-@Composable private fun TaskCard(task: Task, vm: TorrentModel, repair: () -> Unit, open: () -> Unit) {
+@Composable private fun TaskCard(task: Task, vm: TorrentModel, repair: () -> Unit, open: () -> Unit, modifier: Modifier) {
     var confirmRemove by remember { mutableStateOf(false) }
     val working = task.phase == Phase.Downloading || task.phase == Phase.Moving
     val meter = if (working) vm.store.meter.collectAsState().value?.takeIf { it.id == task.id } else null
-    Surface(shape = RoundedCornerShape(if (working) 28.dp else 18.dp),
-        color = if (working) colors.primaryContainer else colors.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().padding(if (working) 22.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text("${task.category.name}  ·  ${task.phase.name}", style = MaterialTheme.typography.labelLarge)
+    val ready = task.phase == Phase.Ready
+    val fill by animateColorAsState(
+        when { working -> colors.primaryContainer; ready -> colors.secondaryContainer; else -> colors.surfaceContainer },
+        label = "Card tone"
+    )
+    val radius by animateDpAsState(if (working) 28.dp else 18.dp, label = "Card corners")
+    Surface(modifier = modifier, shape = RoundedCornerShape(radius), color = fill) {
+        Column(Modifier.fillMaxWidth().animateContentSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(task.category.name, style = MaterialTheme.typography.labelLarge)
+                Surface(shape = CircleShape, color = colors.surface.copy(alpha = .75f)) {
+                    Crossfade(task.phase, animationSpec = tween(120), label = "Transfer state") { phase ->
+                        Text(phase.name, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
             Text(task.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (meter != null) {
                 val pct = percent(meter.bytes, meter.total)
-                val fraction by animateFloatAsState(pct / 100f, label = "Transfer progress")
+                val target = if (meter.total > 0) (meter.bytes.toDouble() / meter.total).toFloat().coerceIn(0f, 1f) else 0f
+                val fraction by key(task.phase) { animateFloatAsState(target, animationSpec = tween(360), label = "Transfer progress") }
                 Text("$pct%", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
-                LinearWavyProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                if (meter.speed > 0 || task.phase == Phase.Moving) {
+                    LinearWavyProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                }
                 val seconds = if (meter.speed > 0) (meter.total - meter.bytes).coerceAtLeast(0) / meter.speed else 0
                 val remaining = if (seconds >= 60) " · ${(seconds / 60.0).roundToLong()} min left" else ""
                 Text("${amount(meter.bytes)} / ${amount(meter.total)}" +
@@ -221,9 +262,16 @@ internal fun amount(value: Long): String {
             item {
                 Text(draft.name, style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Category.entries.forEach { g -> FilterChip(selected = vm.category == g, onClick = { vm.category = g }, label = { Text(g.name) }) }
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    Category.entries.forEachIndexed { index, group ->
+                        SegmentedButton(
+                            selected = vm.category == group,
+                            onClick = { vm.category = group },
+                            shape = SegmentedButtonDefaults.itemShape(index, Category.entries.size)
+                        ) { Text(group.name) }
+                    }
                 }
+                Spacer(Modifier.height(12.dp))
                 Surface(onClick = pickFolder, shape = RoundedCornerShape(18.dp), color = colors.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         Text("Save finished files to", style = MaterialTheme.typography.labelMedium)
@@ -294,7 +342,7 @@ internal fun amount(value: Long): String {
                 } else if (group.hits.isEmpty()) Text("No matches for “${vm.searched}”.")
             }
             items(group.hits.distinctBy { it.link }, key = { group.source + it.link }) { hit ->
-                Surface(onClick = { vm.inspect(hit.link) }, color = colors.surfaceContainer, shape = RoundedCornerShape(16.dp)) {
+                Surface(onClick = { vm.inspect(hit.link) }, modifier = Modifier.animateItem(), color = colors.surfaceContainer, shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(hit.title, style = MaterialTheme.typography.titleMedium)
                         if (hit.detail.isNotEmpty()) Text(hit.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)

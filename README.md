@@ -12,8 +12,14 @@ A personal Material 3 Expressive torrent client for Pixel 10 Pro. Android 16 or 
 
 Downloads run one at a time. Pausing keeps pieces on disk. A paused or long-running transfer saves fast-resume data. When a snapshot is missing or stale, the engine can recheck the files. Transfer data is local. Search sends each submitted query to Internet Archive and the configured RSS service. Results depend on source availability. The client stops its peer session after downloading.
 
-## Build
+## Install and update
 
-Use JDK 21, Gradle 8.13 and Android SDK 36. Run `gradle testDebugUnitTest assemblePreview`. The ARM64 preview in `app/build/outputs/apk/preview/` uses R8 and a development signing key. GitHub Actions publishes its build artifact under **Torrent-Pixel**. A build produced with a different key requires a fresh installation.
+[Add Torrent to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FDKurocl%2FTorrent) or download the ARM64 APK from [GitHub Releases](https://github.com/DKurocl/Torrent/releases/latest). Updates use the same application ID and release certificate. The 0.1.0 development preview used a separate key.
 
-See [PLAN.md](PLAN.md) for the delivery order, storage decisions and device acceptance checks.
+## Build and release
+
+Use JDK 21, Gradle 8.13 and Android SDK 36. Run `gradle testDebugUnitTest assembleRelease`. CI tests the loopback transfer, runs the Android tests and uploads the unsigned release APK. For local development, `assemblePreview` produces a development-signed APK.
+
+To publish, download the successful main build's unsigned artifact, sign it offline with the Torrent release identity using Android's apksigner (v1 disabled), and run `python scripts/release.py record UNSIGNED SIGNED RUN_ID SOURCE_SHA VERSION VERSION_CODE`. This tool requires Python 3.11+, apksigcopier 1.1.1 and Android build-tools 35 on PATH. Commit the generated public signature manifest with release notes in `.github/notes/vVERSION.md`. The publishing workflow verifies the original build, APK digest, signing certificate, application identity, version and native alignment before creating the GitHub Release.
+
+See [PLAN.md](PLAN.md) for the architecture and device acceptance checks.

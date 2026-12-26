@@ -45,18 +45,30 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     var source by mutableStateOf("")
     var message by mutableStateOf("")
     var folders by mutableStateOf(Category.entries.associateWith { store.prefs.getString(it.name, "") ?: "" })
+    var uaTemplate by mutableStateOf(store.prefs.getString("uaTemplate", "").orEmpty())
     var feed by mutableStateOf(store.prefs.getString("feed", DEFAULT_FEED) ?: DEFAULT_FEED)
     var history by mutableStateOf(org.json.JSONArray(store.prefs.getString("recent", "[]")).let { rows ->
         List(rows.length()) { rows.getString(it) }
     })
     var query by mutableStateOf("")
     var searched by mutableStateOf("")
-    var searching by mutableStateOf(false)
-    var results by mutableStateOf(emptyList<SourceResults>())
+    var tracker by mutableStateOf<Tracker?>(null)
+    var sort by mutableStateOf(Sort.DEFAULT)
+    var seededOnly by mutableStateOf(false)
+    var rememberHistory by mutableStateOf(store.prefs.getBoolean("rememberHistory", true))
+    val trackers get() = Tracker.entries.filter {
+        when (it) {
+            Tracker.CUSTOM -> feed != DEFAULT_FEED
+            Tracker.UA -> uaTemplate.isNotEmpty()
+            else -> true
+        }
+    }
+    var pending by mutableStateOf(emptySet<Tracker>())
+    val results = mutableStateMapOf<Tracker, SourceResults>()
     private var previewJob: Job? = null
     @OptIn(ExperimentalCoroutinesApi::class)
     private val previewDispatcher = Dispatchers.IO.limitedParallelism(1)
-    private var searchJob: Job? = null
+    private val searches = mutableMapOf<Tracker, Job>()
     fun closeAdd() {
         if (submitting) return
         previewJob?.cancel()
@@ -68,7 +80,7 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
         val input = source
         previewJob = viewModelScope.launch {
             try {
-                val loaded = withContext(previewDispatcher) { preview(store.context, input) }
+                val loaded = withContext(previewDispatcher) { preview(store.context, resolveDownload(input)) }
                 selected = loaded.entries.map { it.index }.toSet()
                 draft = loaded
             } catch (e: CancellationException) { throw e }
@@ -118,19 +130,64 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
             if (store.tasks.value.any { it.phase.active }) TransferService.wake(store.context)
         }
     }
+    fun editSearch(text: String) {
+        query = text
+        if (text.trim() != searched && searched.isNotEmpty()) resetResults()
+    }
+
+    private fun resetResults() {
+        searches.values.forEach { it.cancel() }
+        searches.clear()
+        pending = emptySet()
+        searched = ""
+        results.clear()
+    }
+
+    fun chooseTracker(next: Tracker?) {
+        tracker = next
+        if (searched.isNotEmpty()) {
+            val missing = (next?.let(::listOf) ?: trackers).filter { source ->
+                source !in pending && source !in results
+            }
+            missing.forEach(::request)
+        }
+    }
+
     fun runSearch() {
         val term = query.trim()
         if (term.isEmpty()) return
-        history = (listOf(term) + history.filterNot { it.equals(term, ignoreCase = true) }).take(6)
-        store.prefs.edit().putString("recent", org.json.JSONArray(history).toString()).apply()
-        searchJob?.cancel()
-        val endpoint = feed
-        results = emptyList(); searching = true; searched = term
-        searchJob = viewModelScope.launch {
-            try { search(term, endpoint) { results = results + it } }
-            finally { if (isActive) searching = false }
+        if (term.startsWith("magnet:?") || term.startsWith("https://")) {
+            inspect(term)
+            return
+        }
+        if (rememberHistory) {
+            history = (listOf(term) + history.filterNot { it.equals(term, ignoreCase = true) }).take(6)
+            store.prefs.edit().putString("recent", org.json.JSONArray(history).toString()).apply()
+        }
+        if (term != searched) resetResults()
+        searched = term
+        (tracker?.let(::listOf) ?: trackers).forEach(::request)
+    }
+
+    fun request(source: Tracker) {
+        if (source in pending || searched.isEmpty()) return
+        pending = pending + source
+        val term = searched
+        val template = feed
+        searches[source] = viewModelScope.launch {
+            val group = search(source, term, template, uaTemplate)
+            ensureActive()
+            results[source] = group
+            pending = pending - source
         }
     }
+
+    fun changeHistory(enabled: Boolean) {
+        rememberHistory = enabled
+        store.prefs.edit().putBoolean("rememberHistory", enabled).apply()
+        if (!enabled) clearHistory()
+    }
+
     fun clearHistory() {
         history = emptyList()
         store.prefs.edit().remove("recent").apply()
@@ -138,10 +195,16 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     fun remove(task: Task) {
         viewModelScope.launch(Dispatchers.IO) { store.remove(task.id) }
     }
-    fun saveFeed(url: String): Boolean {
+    fun saveSources(url: String, ua: String): Boolean {
         return try {
             feedUrl(url.trim(), "test")
-            feed = url.trim(); store.prefs.edit().putString("feed", feed).apply(); true
+            if (ua.isNotBlank()) feedUrl(ua.trim(), "test")
+            resetResults()
+            tracker = null
+            uaTemplate = ua.trim()
+            feed = url.trim()
+            store.prefs.edit().putString("feed", feed).putString("uaTemplate", uaTemplate).apply()
+            true
         } catch (e: Exception) { message = e.message.orEmpty(); false }
     }
 }

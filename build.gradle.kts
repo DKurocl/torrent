@@ -1,5 +1,7 @@
 plugins {
-    id("com.android.application") version "8.11.1" apply false
-    id("org.jetbrains.kotlin.android") version "2.1.21" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.21" apply false
+    alias(libs.plugins.android) apply false
+    alias(libs.plugins.android.library) apply false
+    // Resolve AGP's built-in Kotlin and the Compose compiler to the catalog's Kotlin version.
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.compose) apply false
 }

@@ -18,7 +18,7 @@ data class Task(val id: String, val name: String, val category: Category, val fo
     val size = files.sumOf { it.size }
 }
 data class Meter(val id: String, val bytes: Long, val total: Long, val speed: Int = 0)
-val Phase.active get() = this in listOf(Phase.Queued, Phase.Downloading, Phase.Moving)
+val Phase.active get() = this == Phase.Queued || this == Phase.Downloading || this == Phase.Moving
 
 fun safeParts(path: String): List<String> = path.split('/').also { parts ->
     require(parts.isNotEmpty() && parts.all { it.isNotBlank() && it != "." && it != ".." &&

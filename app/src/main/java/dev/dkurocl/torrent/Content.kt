@@ -29,7 +29,7 @@ fun getBytes(url: String, limit: Int): ByteArray {
     return try {
         conn.connectTimeout = 10000
         conn.readTimeout = 15000
-        conn.setRequestProperty("User-Agent", "Torrent-Pixel/0.1")
+        conn.setRequestProperty("User-Agent", "Torrent-Pixel/0.3")
         check(conn.responseCode in 200..299) { "Server returned HTTP ${conn.responseCode}" }
         conn.inputStream.readLimited(limit)
     } finally { conn.disconnect() }

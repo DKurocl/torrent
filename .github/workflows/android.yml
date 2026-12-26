@@ -16,8 +16,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
+      - name: Install SDK
+        run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
       - name: Verify selective BitTorrent download over loopback
         shell: bash
         run: |
@@ -32,7 +32,15 @@ jobs:
           python3 "$GITHUB_WORKSPACE/tests/swarm/fixture.py"
           javac -cp lt.jar -d . "$GITHUB_WORKSPACE/tests/swarm/Loopback.java"
           java -Djava.library.path=lib/x86_64 -cp .:lt.jar Loopback
-      - run: gradle testDebugUnitTest assembleRelease
+      - run: ./gradlew --max-workers 2 --no-parallel lint :app:lintRelease test assembleDebug :app:assembleRelease
+      - name: Render the review sheet
+        run: |
+          python3 -m pip install Pillow
+          python3 scripts/gallery_sheet.py app/build/reports/ui-previews Torrent-gallery.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Torrent-gallery
+          path: Torrent-gallery.png
       - uses: actions/upload-artifact@v4
         with:
           name: Torrent-unsigned

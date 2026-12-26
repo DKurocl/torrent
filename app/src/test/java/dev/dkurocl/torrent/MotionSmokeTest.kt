@@ -78,6 +78,7 @@ class MotionSmokeTest {
             vm.runSearch()
             assertEquals("https://1337x.to/search/Linux%20Mint/1/", vm.site?.url)
             vm.closeSite()
+            assertEquals("Linux Mint", vm.history.first())
         }
         compose.onNodeWithText("Open in Torrent").assertIsDisplayed()
         compose.onNodeWithText("Seeded only").assertDoesNotExist()
@@ -87,6 +88,7 @@ class MotionSmokeTest {
     @Test fun preparesSharedTitleWithoutSendingIt() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[TorrentModel::class.java] }
         compose.runOnIdle {
+            vm.clearHistory()
             assertTrue(vm.history.isEmpty())
             vm.prepareSearch("  Big Buck Bunny  ")
             assertEquals("Search", vm.screen)
@@ -94,6 +96,7 @@ class MotionSmokeTest {
             assertTrue(vm.pending.isEmpty())
             assertTrue(vm.searched.isEmpty())
             assertTrue(vm.history.isEmpty())
+            assertFalse(vm.store.prefs.contains("recent"))
         }
         compose.onNodeWithText("Big Buck Bunny").assertIsDisplayed()
     }

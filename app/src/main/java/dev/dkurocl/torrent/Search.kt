@@ -37,6 +37,7 @@ data class Hit(
 ) {
     val detail = listOfNotNull(size, seeds?.let { "$it seeds" }, peers?.let { "$it leeches" }).joinToString(" · ")
     val bytes = size?.let(::sizeInBytes)
+    val resolution = resolutionOf(title)
 }
 
 data class SourceResults(
@@ -49,6 +50,13 @@ data class SourceResults(
         val merged = (hits + next.hits).distinctBy { it.link }
         return next.copy(hits = merged, more = next.more && merged.size > hits.size)
     }
+}
+
+private val videoQuality = Regex("""(?<![a-z0-9])(2160p|4k|1080[pi]|720p|480p)(?![a-z0-9])""", RegexOption.IGNORE_CASE)
+internal fun resolutionOf(title: String): String? = when (val match = videoQuality.find(title)?.value?.lowercase()) {
+    "4k", "2160p" -> "4K"
+    "1080p", "1080i" -> "Full HD"
+    else -> match
 }
 
 enum class Sort(val label: String) { DEFAULT("Relevance"), SEEDS("Seeds"), SMALL("Smallest"), LARGE("Largest") }
@@ -159,7 +167,7 @@ internal fun parseRuTracker(html: String): List<Hit> {
         fun count(column: Int) = row.selectFirst("td:nth-child($column)")?.text()?.filter(Char::isDigit)?.toIntOrNull()
         Hit(link.text(), Tracker.RU, url, size?.let(::amount), count(7), count(8), url)
     }
-    if (hits.isEmpty() && doc.selectFirst("input[type=password]") != null) error("Sign in on RuTracker to search")
+    if (hits.isEmpty() && doc.selectFirst("input[type=password]") != null) throw BrowserRequired("Sign in on RuTracker to search")
     check(hits.isNotEmpty() || doc.text().contains("не найден", ignoreCase = true)) {
         "Open RuTracker to see the results"
     }
@@ -230,14 +238,20 @@ internal fun parse1337xPage(html: String, pageNumber: Int): SourceResults {
     return SourceResults(Tracker.X, hits.distinctBy { it.link }.take(75), page = pageNumber, more = more)
 }
 
-internal fun magnetFromPage(html: String): String =
-    Jsoup.parse(html).select("a[href^=magnet:?]").asSequence().map { it.attr("href") }
+internal fun magnetFromPage(html: String): String {
+    val doc = Jsoup.parse(html)
+    val magnet = doc.select("a[href^=magnet:?]").asSequence().map { it.attr("href") }
         .firstOrNull { it.contains("xt=urn:btih:", ignoreCase = true) }
-        ?: error("No magnet found. Open this result on the website.")
+    if (magnet != null) return magnet
+    if (doc.selectFirst("input[type=password]") != null) throw BrowserRequired("Sign in on the tracker")
+    error("No magnet found. Open this result on the website.")
+}
 
 internal fun resolveDownload(source: String): String =
     when {
-        detailTracker(source) != null -> magnetFromPage(getBytes(source, SEARCH_LIMIT).decodeToString())
+        detailTracker(source) != null -> {
+            magnetFromPage(getBytes(source, SEARCH_LIMIT).decodeToString())
+        }
         nyaaPage.matches(source) -> nyaaPage.replace(source, "https://nyaa.si/download/$1.torrent")
         else -> source
     }

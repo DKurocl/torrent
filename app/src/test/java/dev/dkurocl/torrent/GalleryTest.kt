@@ -57,20 +57,26 @@ class GalleryTest {
         capture("Home")
         compose.runOnIdle {
             model.screen = "Search"
-            model.query = "Linux"
-            model.history = listOf("Debian", "Big Buck Bunny")
+            model.query = "Big Buck Bunny"
+            model.history = listOf("Debian", "Ubuntu")
+            if ("Blender" !in model.savedQueries) model.pinQuery("Blender")
         }
         capture("Search")
         compose.runOnIdle {
             model.chooseTracker(null)
             model.searched = model.query
             model.results.putAll(listOf(
-                SourceResults(Tracker.X, listOf(Hit("Ubuntu 26.04 Desktop (amd64)", Tracker.X, "1", "6.2 GB", 530, 42, "https://example.org"))),
-                SourceResults(Tracker.NYAA, listOf(Hit("Debian Live 13.0.0 amd64 GNOME", Tracker.NYAA, "2", "3.7 GiB", 128, 6, "https://example.org"))),
-                SourceResults(Tracker.RU, listOf(Hit("Linux distribution collection", Tracker.RU, "3", "8.2 GiB", 61, 4)))
+                SourceResults(Tracker.X, listOf(Hit("Big Buck Bunny (2008) 2160p", Tracker.X, "1", "6.2 GB", 530, 42, "https://example.org"))),
+                SourceResults(Tracker.NYAA, listOf(Hit("Big Buck Bunny [1080p] WebM", Tracker.NYAA, "2", "3.7 GiB", 128, 6, "https://example.org"))),
+                SourceResults(Tracker.RU, listOf(Hit("Big Buck Bunny 720p", Tracker.RU, "3", "8.2 GiB", 61, 4)))
             ).associateBy { it.source })
         }
         capture("Results")
+        compose.runOnIdle {
+            model.chooseTracker(Tracker.X)
+            model.results[Tracker.X] = SourceResults(Tracker.X, emptyList(), "Site verification required", needsBrowser = true)
+        }
+        capture("Verification")
         compose.runOnIdle { model.screen = "Settings" }
         capture("Settings")
         compose.onNodeWithText("Download limit").performScrollTo().performClick()

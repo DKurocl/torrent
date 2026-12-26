@@ -34,6 +34,27 @@ class TrackerDeviceTest {
         assertEquals(magnet, render(hit.link, """<a href="$magnet">Magnet</a>"""))
     }
 
+    @Test fun readsRuTrackerTopicInWebView() {
+        val url = checkNotNull(Tracker.RU.website("Лінукс"))
+        val html = """<table><tr><td><a class="tLink" href="viewtopic.php?t=314">Лінукс</a></td>
+            <td class="tor-size" data-ts_text="1048576"><input value="private"></td></tr></table>"""
+        val rows = render(url, html)
+        assertFalse(rows.contains("private"))
+        val hit = SitePage(Tracker.RU, url, "Лінукс").importResults(url, rows).hits.single()
+        assertEquals("Лінукс", hit.title)
+        assertEquals("https://rutracker.org/forum/viewtopic.php?t=314", hit.link)
+        assertEquals("1.0 MiB", hit.size)
+    }
+
+    @Test fun readsNyaaFeedUsingAndroidXmlParser() {
+        val rss = """<rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa"><channel><item>
+            <title>Demo 1080p</title><link>https://nyaa.si/download/42.torrent</link>
+            <nyaa:seeders>32</nyaa:seeders></item></channel></rss>"""
+        val hit = parseFeed(rss.toByteArray(), Tracker.NYAA).single()
+        assertEquals(32, hit.seeds)
+        assertEquals("Full HD", hit.resolution)
+    }
+
     private fun render(url: String, html: String): String {
         val result = CompletableFuture<String>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

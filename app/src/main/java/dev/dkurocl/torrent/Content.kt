@@ -23,7 +23,7 @@ fun InputStream.readLimited(limit: Int): ByteArray = use { input ->
     out.toByteArray()
 }
 
-internal class BrowserRequired : java.io.IOException("Site verification required")
+internal class BrowserRequired(message: String = "Site verification required") : java.io.IOException(message)
 
 fun getBytes(url: String, limit: Int): ByteArray {
     require(Uri.parse(url).scheme == "https") { "Use an HTTPS address" }

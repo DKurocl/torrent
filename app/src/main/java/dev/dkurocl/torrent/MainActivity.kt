@@ -30,7 +30,11 @@ class MainActivity : ComponentActivity() {
                 ?: intent.getStringExtra(Intent.EXTRA_TEXT)?.let { Regex("""(?:magnet:\?|https://)\S+""").find(it)?.value }
             else -> null
         }
-        source?.let(model::inspect)
+        if (source != null) {
+            model.inspect(source)
+        } else if (intent.action == Intent.ACTION_SEND) {
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { model.prepareSearch(it.toString()) }
+        }
     }
 }
 class TorrentModel(app: Application) : AndroidViewModel(app) {
@@ -56,12 +60,25 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     var history by mutableStateOf(org.json.JSONArray(store.prefs.getString("recent", "[]")).let { rows ->
         List(rows.length()) { rows.getString(it) }
     })
+    var savedQueries by mutableStateOf(store.prefs.getStringSet("savedQueries", emptySet()).orEmpty().toSet())
+        private set
+    fun pinQuery(term: String) {
+        val title = term.trim()
+        if (title.isBlank() || title.startsWith("magnet:", true) || title.contains("://")) return
+        savedQueries = if (title in savedQueries) savedQueries - title else savedQueries + title
+        store.prefs.edit().putStringSet("savedQueries", savedQueries).apply()
+    }
+
     var query by mutableStateOf("")
     var searched by mutableStateOf("")
-    var tracker by mutableStateOf(Tracker.entries.find { it.name == store.prefs.getString("tracker", "X") })
+    var tracker by mutableStateOf(when (val name = store.prefs.getString("tracker", null)) {
+        "ALL" -> null
+        else -> trackers.find { it.name == name } ?: Tracker.X
+    })
         private set
     var sort by mutableStateOf(Sort.DEFAULT)
     var seededOnly by mutableStateOf(false)
+    var resolution by mutableStateOf<String?>(null)
     var rememberHistory by mutableStateOf(store.prefs.getBoolean("rememberHistory", true))
     val trackers get() = Tracker.entries.filter {
         when (it) {
@@ -81,8 +98,13 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openSite(provider: Tracker, page: Int = 1, url: String? = null) {
+        val target = url ?: provider.website(searched, page)
+        if (target == null || !provider.allows(target)) {
+            message = "Check the search term or tracker link"
+            return
+        }
         closeSite()
-        site = SitePage(provider, url ?: checkNotNull(provider.website(searched, page)), searched, page)
+        site = SitePage(provider, target, searched, page)
     }
 
     fun closeSite() {
@@ -215,6 +237,15 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
             if (store.tasks.value.any { it.phase.active }) TransferService.wake(store.context)
         }
     }
+    fun prepareSearch(text: String) {
+        val title = text.trim()
+        if (title.isBlank() || submitting) return
+        closeSite()
+        closeAdd()
+        editSearch(title)
+        screen = "Search"
+    }
+
     fun editSearch(text: String) {
         query = text
         if (text.trim() != searched && searched.isNotEmpty()) resetResults()
@@ -225,11 +256,13 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
         searches.clear()
         pending = emptySet()
         searched = ""
+        resolution = null
         results.clear()
     }
 
     fun chooseTracker(next: Tracker?) {
         tracker = next
+        resolution = null
         store.prefs.edit().putString("tracker", next?.name ?: "ALL").apply()
         if (searched.isNotEmpty()) {
             val missing = (next?.let(::listOf) ?: trackers).filter { source ->
@@ -242,7 +275,7 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     fun runSearch() {
         val term = query.trim()
         if (term.isEmpty()) return
-        if (term.startsWith("magnet:?") || term.startsWith("https://")) {
+        if (term.startsWith("magnet:", true) || term.contains("://")) {
             inspect(term)
             return
         }
@@ -258,7 +291,7 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     fun request(source: Tracker, page: Int = 1) {
         if (source in pending || searched.isEmpty()) return
         val old = results[source]
-        if (tracker == source && source.interactive && (useSite || (page > 1 && old?.hits?.firstOrNull()?.fromSite == true))) {
+        if (source.interactive && ((useSite && tracker == source) || (page > 1 && old?.hits?.any { it.fromSite } == true))) {
             openSite(source, page)
             return
         }

@@ -89,7 +89,7 @@ internal const val READ_PAGE = """
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             val url = request.url.toString()
                             if (url.startsWith("magnet:?")) {
-                                if (request.hasGesture() && site.tracker.allows(view.url.orEmpty()) && vm.site == site) {
+                                if (request.isForMainFrame && request.hasGesture() && site.tracker.allows(view.url.orEmpty()) && vm.site == site) {
                                     vm.useSiteContent(site, view.url.orEmpty(), url)
                                 }
                                 return true

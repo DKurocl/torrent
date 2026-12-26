@@ -101,12 +101,19 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
                         if (jobs.any { it.phase.active }) HeaderAction(Glyph.PAUSE, "Pause all", { vm.pauseQueue(true) })
                         if (jobs.any { it.phase == Phase.Paused }) HeaderAction(Glyph.PLAY_ARROW, "Resume all paused", { vm.pauseQueue(false) })
                     }
-                    if (title == "Search") HeaderAction(Glyph.ADD, "Add torrent", { vm.adding = true })
+                    if (title == "Search") {
+                        if (vm.searched.isNotBlank()) {
+                            val saved = vm.searched in vm.savedQueries
+                            HeaderAction(Glyph.STAR, if (saved) "Unpin search" else "Pin search",
+                                { vm.pinQuery(vm.searched) }, filled = saved)
+                        }
+                        HeaderAction(Glyph.ADD, "Add torrent", { vm.adding = true })
+                    }
                 }
             ) {
                 screens.SaveableStateProvider(title) {
                     when (title) {
-                        "1337x", "RuTracker" -> if (site != null) TrackerPage(site, vm, messages)
+                        "1337x", "RuTracker" -> if (site != null && title == site.tracker.label) key(site) { TrackerPage(site, vm, messages) }
                         "Add torrent" -> AddPane(vm, { file.launch(arrayOf("*/*")) },
                             { folder(vm.category, null) }, { permission.launch(Manifest.permission.POST_NOTIFICATIONS); vm.enqueue() })
                         "Open file" -> {
@@ -275,6 +282,22 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
             vm.rememberHistory, onChange = vm::changeHistory)
         SwitchRow(RowPlace.Alone, "Open tracker pages first",
             "Use the built-in browser for 1337x and RuTracker when searching one site.", vm.useSite, onChange = vm::preferSite)
+        var clearSites by rememberSaveable { mutableStateOf(false) }
+        FamilyButton("Clear site sessions", { clearSites = true }, kind = ButtonKind.TEXT)
+        if (clearSites) FamilyDialog("Sign out of tracker sites?", { clearSites = false },
+            confirmButton = {
+                FamilyButton("Clear", {
+                    clearSites = false
+                    if (android.webkit.WebView.getCurrentWebViewPackage() != null) {
+                        android.webkit.WebStorage.getInstance().deleteAllData()
+                        android.webkit.CookieManager.getInstance().removeAllCookies {
+                            vm.message = "Site sessions cleared"
+                        }
+                    } else vm.message = "WebView is unavailable"
+                })
+            }, dismissButton = { FamilyButton("Cancel", { clearSites = false }, kind = ButtonKind.TEXT) }) {
+            Text("This clears cookies and site storage in Torrent. Your browser and transfers are unaffected.")
+        }
         GroupTitle("RSS source")
         OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("RSS search URL") },
             supportingText = { Text("Use {query} for the search term. A custom feed appears alongside Nyaa.") },

@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.*
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.lifecycle.ViewModelProvider
 import org.junit.Rule
 import org.junit.Test
@@ -66,5 +67,58 @@ class MotionSmokeTest {
             assertTrue(vm.searched.isEmpty())
         }
         compose.onNodeWithText("Live ISO").assertDoesNotExist()
+    }
+
+    @Test fun offersTheSameSearchAfterClosingVerification() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[TorrentModel::class.java] }
+        compose.runOnIdle {
+            vm.chooseTracker(Tracker.X)
+            vm.preferSite(true)
+            vm.prepareSearch("Linux Mint")
+            vm.runSearch()
+            assertEquals("https://1337x.to/search/Linux%20Mint/1/", vm.site?.url)
+            vm.closeSite()
+        }
+        compose.onNodeWithText("Open in Torrent").assertIsDisplayed()
+        compose.onNodeWithText("Seeded only").assertDoesNotExist()
+        compose.onNodeWithText("Open in browser").assertIsDisplayed()
+    }
+
+    @Test fun preparesSharedTitleWithoutSendingIt() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[TorrentModel::class.java] }
+        compose.runOnIdle {
+            assertTrue(vm.history.isEmpty())
+            vm.prepareSearch("  Big Buck Bunny  ")
+            assertEquals("Search", vm.screen)
+            assertEquals("Big Buck Bunny", vm.query)
+            assertTrue(vm.pending.isEmpty())
+            assertTrue(vm.searched.isEmpty())
+            assertTrue(vm.history.isEmpty())
+        }
+        compose.onNodeWithText("Big Buck Bunny").assertIsDisplayed()
+    }
+
+    @Test fun narrowsReleasesLocallyAndPinsSearchIndependentlyOfHistory() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[TorrentModel::class.java] }
+        compose.runOnIdle {
+            vm.chooseTracker(Tracker.X)
+            vm.screen = "Search"
+            vm.query = "Blender"
+            vm.searched = vm.query
+            vm.results[Tracker.X] = SourceResults(Tracker.X, listOf(
+                Hit("Film 2160p", Tracker.X, "1", seeds = 8), Hit("Film 720p", Tracker.X, "2", seeds = 2)))
+        }
+        compose.onNodeWithContentDescription("Pin search").performClick()
+        compose.onNodeWithText("4K").performClick()
+        compose.onNodeWithText("Film 2160p").assertIsDisplayed()
+        compose.onNodeWithText("Film 720p").assertDoesNotExist()
+        compose.runOnIdle {
+            assertTrue(vm.pending.isEmpty())
+            vm.clearHistory()
+            vm.editSearch("")
+            assertTrue(vm.savedQueries.contains("Blender"))
+        }
+        compose.onNodeWithContentDescription("Unpin Blender").performClick()
+        compose.runOnIdle { assertFalse(vm.savedQueries.contains("Blender")) }
     }
 }

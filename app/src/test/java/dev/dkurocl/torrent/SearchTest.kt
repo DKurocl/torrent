@@ -44,6 +44,13 @@ class SearchTest {
         assertEquals(listOf(hit, small, unknown), list.ranked(Sort.SEEDS, false))
     }
 
+    @Test fun readsQualityFromWholeTokensOnly() {
+        assertEquals("4K", resolutionOf("Example [2160p]"))
+        assertEquals("Full HD", resolutionOf("Example.1080P.x265"))
+        assertEquals("720p", resolutionOf("Example_720p"))
+        assertNull(resolutionOf("64Kbit"))
+    }
+
     @Test fun selectsMediaByOriginalFileIndex() {
         val files = listOf(Entry(2, "1.MKV", 123), Entry(4, "subs/movie.ass", 17), Entry(5, "info.txt", 5))
         assertEquals(setOf(2), files.mediaFiles(false))
@@ -59,7 +66,7 @@ class SearchTest {
         assertEquals("https://rutracker.org/forum/viewtopic.php?t=314", hit.link)
         assertEquals("1.0 MiB · 23 seeds · 4 leeches", hit.detail)
         assertEquals(Tracker.RU, detailTracker(hit.link))
-        assertThrows(IllegalStateException::class.java) { parseRuTracker("<input type=password>") }
+        assertThrows(BrowserRequired::class.java) { parseRuTracker("<input type=password>") }
         assertThrows(IllegalArgumentException::class.java) { feedUrl("https://{query}.example.org", "query") }
     }
 

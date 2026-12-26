@@ -9,11 +9,13 @@ android {
         applicationId = "dev.dkurocl.torrent"
         minSdk = 36
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {
+        debug { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -40,6 +42,9 @@ dependencies {
     implementation("org.libtorrent4j:libtorrent4j:2.1.0-39")
     implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")
     debugImplementation(libs.compose.ui.test.manifest)
+    debugImplementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-39")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
     testImplementation(libs.junit)
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.robolectric)

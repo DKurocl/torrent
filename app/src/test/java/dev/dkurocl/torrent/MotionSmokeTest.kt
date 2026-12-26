@@ -46,6 +46,7 @@ class MotionSmokeTest {
         compose.runOnIdle {
             vm.screen = "Search"
             vm.query = "Linux"
+            vm.chooseTracker(null)
             vm.searched = vm.query
             vm.results[Tracker.X] = SourceResults(Tracker.X, emptyList(), "Server returned HTTP 403")
             vm.results[Tracker.NYAA] = SourceResults(Tracker.NYAA, listOf(

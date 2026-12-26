@@ -23,13 +23,16 @@ fun InputStream.readLimited(limit: Int): ByteArray = use { input ->
     out.toByteArray()
 }
 
+internal class BrowserRequired : java.io.IOException("Site verification required")
+
 fun getBytes(url: String, limit: Int): ByteArray {
     require(Uri.parse(url).scheme == "https") { "Use an HTTPS address" }
     val conn = URL(url).openConnection() as HttpURLConnection
     return try {
         conn.connectTimeout = 10000
         conn.readTimeout = 15000
-        conn.setRequestProperty("User-Agent", "Torrent-Pixel/0.3")
+        conn.setRequestProperty("User-Agent", "Torrent-Pixel/0.4")
+        if (conn.responseCode == 403 || conn.getHeaderField("cf-mitigated") == "challenge") throw BrowserRequired()
         check(conn.responseCode in 200..299) { "Server returned HTTP ${conn.responseCode}" }
         conn.inputStream.readLimited(limit)
     } finally { conn.disconnect() }
@@ -52,6 +55,10 @@ fun preview(context: Context, source: String): Draft {
         else -> error("Enter a magnet link or an HTTPS link to a torrent file")
     }
     require(bytes.size <= limit)
+    return parseMetadata(bytes)
+}
+
+internal fun parseMetadata(bytes: ByteArray): Draft {
     val info = TorrentInfo(bytes)
     require(info.isValid) { "Invalid torrent metadata" }
     val storage = info.files()

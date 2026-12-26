@@ -45,21 +45,27 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     var source by mutableStateOf("")
     var message by mutableStateOf("")
     var folders by mutableStateOf(Category.entries.associateWith { store.prefs.getString(it.name, "") ?: "" })
-    var uaTemplate by mutableStateOf(store.prefs.getString("uaTemplate", "").orEmpty())
+    var site by mutableStateOf<SitePage?>(null)
+        private set
+    var importing by mutableStateOf(false)
+        private set
+    private var importJob: Job? = null
+    var useSite by mutableStateOf(store.prefs.getBoolean("useSite", false))
+        private set
     var feed by mutableStateOf(store.prefs.getString("feed", DEFAULT_FEED) ?: DEFAULT_FEED)
     var history by mutableStateOf(org.json.JSONArray(store.prefs.getString("recent", "[]")).let { rows ->
         List(rows.length()) { rows.getString(it) }
     })
     var query by mutableStateOf("")
     var searched by mutableStateOf("")
-    var tracker by mutableStateOf<Tracker?>(null)
+    var tracker by mutableStateOf(Tracker.entries.find { it.name == store.prefs.getString("tracker", "X") })
+        private set
     var sort by mutableStateOf(Sort.DEFAULT)
     var seededOnly by mutableStateOf(false)
     var rememberHistory by mutableStateOf(store.prefs.getBoolean("rememberHistory", true))
     val trackers get() = Tracker.entries.filter {
         when (it) {
             Tracker.CUSTOM -> feed != DEFAULT_FEED
-            Tracker.UA -> uaTemplate.isNotEmpty()
             else -> true
         }
     }
@@ -69,21 +75,90 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val previewDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val searches = mutableMapOf<Tracker, Job>()
+    fun preferSite(enabled: Boolean) {
+        useSite = enabled
+        store.prefs.edit().putBoolean("useSite", enabled).apply()
+    }
+
+    fun openSite(provider: Tracker, page: Int = 1, url: String? = null) {
+        closeSite()
+        site = SitePage(provider, url ?: checkNotNull(provider.website(searched, page)), searched, page)
+    }
+
+    fun closeSite() {
+        importJob?.cancel()
+        importing = false
+        site = null
+    }
+
+    fun useSiteContent(current: SitePage, url: String, content: String) {
+        if (site != current || importing || !current.tracker.allows(url)) return
+        if (content.startsWith("magnet:?")) {
+            if (content.length > 16384 || !content.contains("xt=urn:btih:", true)) {
+                message = "No usable magnet found"
+                return
+            }
+            inspect(content)
+            return
+        }
+        if (content.isBlank() || current.query.isEmpty() || detailTracker(url) != null) {
+            message = "Finish verification or sign in, then open results or tap a magnet."
+            return
+        }
+        importing = true
+        importJob = viewModelScope.launch {
+            try {
+                val group = withContext(Dispatchers.Default) { current.importResults(url, content) }
+                if (current != site || current.query != searched) return@launch
+                val provider = current.tracker
+                searches.remove(provider)?.cancel()
+                pending = pending - provider
+                val old = results[provider]
+                results[provider] = if (old != null && group.page == old.page + 1) old.append(group) else group
+                site = null
+                if (adding) closeAdd()
+                screen = "Search"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { message = e.message ?: "Could not read the results" }
+            finally { if (isActive) importing = false }
+        }
+    }
+
+    fun inspectHit(hit: Hit) {
+        if (hit.fromSite && detailTracker(hit.link) == hit.source) openSite(hit.source, url = hit.link)
+        else inspect(hit.link)
+    }
+
     fun closeAdd() {
         if (submitting) return
         previewJob?.cancel()
         adding = false; inspecting = false; draft = null; source = ""
     }
     fun inspect(value: String) {
+        if (submitting) return
+        closeSite()
         previewJob?.cancel()
         source = value.trim(); adding = true; inspecting = true; draft = null
         val input = source
         previewJob = viewModelScope.launch {
             try {
-                val loaded = withContext(previewDispatcher) { preview(store.context, resolveDownload(input)) }
+                val provider = detailTracker(input)
+                if (provider != null && useSite) {
+                    adding = false
+                    openSite(provider, url = input)
+                    return@launch
+                }
+                val loaded = runInterruptible(previewDispatcher) { preview(store.context, resolveDownload(input)) }
                 selected = loaded.entries.map { it.index }.toSet()
                 draft = loaded
             } catch (e: CancellationException) { throw e }
+            catch (e: BrowserRequired) {
+                val provider = detailTracker(input)
+                if (provider != null) {
+                    adding = false
+                    openSite(provider, url = input)
+                } else message = e.message.orEmpty()
+            }
             catch (e: Exception) { message = e.message ?: "Could not read metadata" }
             finally { if (isActive) inspecting = false }
         }
@@ -145,11 +220,12 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
 
     fun chooseTracker(next: Tracker?) {
         tracker = next
+        store.prefs.edit().putString("tracker", next?.name ?: "ALL").apply()
         if (searched.isNotEmpty()) {
             val missing = (next?.let(::listOf) ?: trackers).filter { source ->
                 source !in pending && source !in results
             }
-            missing.forEach(::request)
+            missing.forEach { request(it) }
         }
     }
 
@@ -166,19 +242,27 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
         }
         if (term != searched) resetResults()
         searched = term
-        (tracker?.let(::listOf) ?: trackers).forEach(::request)
+        (tracker?.let(::listOf) ?: trackers).forEach { request(it) }
     }
 
-    fun request(source: Tracker) {
+    fun request(source: Tracker, page: Int = 1) {
         if (source in pending || searched.isEmpty()) return
+        val old = results[source]
+        if (tracker == source && source.interactive && (useSite || (page > 1 && old?.hits?.firstOrNull()?.fromSite == true))) {
+            openSite(source, page)
+            return
+        }
         pending = pending + source
         val term = searched
         val template = feed
         searches[source] = viewModelScope.launch {
-            val group = search(source, term, template, uaTemplate)
+            val group = search(source, term, template, page)
             ensureActive()
-            results[source] = group
+            results[source] = if (page > 1 && old != null) old.append(group) else group
             pending = pending - source
+            if (group.needsBrowser && tracker == source && screen == "Search" && !adding && site == null) {
+                openSite(source, page)
+            }
         }
     }
 
@@ -195,15 +279,13 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
     fun remove(task: Task) {
         viewModelScope.launch(Dispatchers.IO) { store.remove(task.id) }
     }
-    fun saveSources(url: String, ua: String): Boolean {
+    fun saveFeed(url: String): Boolean {
         return try {
             feedUrl(url.trim(), "test")
-            if (ua.isNotBlank()) feedUrl(ua.trim(), "test")
             resetResults()
-            tracker = null
-            uaTemplate = ua.trim()
+            if (tracker == Tracker.CUSTOM && url.trim() == DEFAULT_FEED) chooseTracker(Tracker.X)
             feed = url.trim()
-            store.prefs.edit().putString("feed", feed).putString("uaTemplate", uaTemplate).apply()
+            store.prefs.edit().putString("feed", feed).remove("uaTemplate").apply()
             true
         } catch (e: Exception) { message = e.message.orEmpty(); false }
     }

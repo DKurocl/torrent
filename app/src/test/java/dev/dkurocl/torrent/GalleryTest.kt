@@ -34,7 +34,7 @@ class GalleryTest {
         val model = TorrentModel(RuntimeEnvironment.getApplication())
         model.store.tasks.value = emptyList()
         model.store.meter.value = null
-        model.uaTemplate = "https://example.org/search?q={query}"
+        model.chooseTracker(Tracker.X)
         val folder = File("build/reports/ui-previews").apply { mkdirs() }
         val files = listOf(Entry(0, "Big Buck Bunny/Film.mkv", 850_000_000),
             Entry(1, "Big Buck Bunny/English.srt", 12450), Entry(2, "License.txt", 1024))
@@ -58,11 +58,12 @@ class GalleryTest {
         }
         capture("Search")
         compose.runOnIdle {
+            model.chooseTracker(null)
             model.searched = model.query
             model.results.putAll(listOf(
                 SourceResults(Tracker.X, listOf(Hit("Ubuntu 26.04 Desktop (amd64)", Tracker.X, "1", "6.2 GB", 530, 42, "https://example.org"))),
                 SourceResults(Tracker.NYAA, listOf(Hit("Debian Live 13.0.0 amd64 GNOME", Tracker.NYAA, "2", "3.7 GiB", 128, 6, "https://example.org"))),
-                SourceResults(Tracker.ARCHIVE, listOf(Hit("Linux distribution collection", Tracker.ARCHIVE, "3")))
+                SourceResults(Tracker.RU, listOf(Hit("Linux distribution collection", Tracker.RU, "3", "8.2 GiB", 61, 4)))
             ).associateBy { it.source })
         }
         capture("Results")

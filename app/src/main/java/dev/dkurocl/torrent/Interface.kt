@@ -60,12 +60,20 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
         LaunchedEffect(vm.message) {
             if (vm.message.isNotBlank()) { messages.show(vm.message); vm.message = "" }
         }
+        val site = vm.site
         val path = when {
+            site != null -> site.tracker.label
             vm.adding -> "Add torrent"
             opened != null -> "Open file"
             else -> null
         }
-        val back: () -> Unit = { if (vm.adding) vm.closeAdd() else opened = null }
+        val back: () -> Unit = {
+            when {
+                vm.site != null -> vm.closeSite()
+                vm.adding -> vm.closeAdd()
+                else -> opened = null
+            }
+        }
         BackHandler(enabled = path == null && vm.screen != "Transfers") { vm.screen = "Transfers" }
         PageHost(path, backFrom = { null }, depth = { if (it == null) 0 else 1 }, onBack = back) { page ->
             val screens = rememberSaveableStateHolder()
@@ -89,6 +97,7 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
             ) {
                 screens.SaveableStateProvider(title) {
                     when (title) {
+                        "1337x", "RuTracker" -> if (site != null) TrackerPage(site, vm, messages)
                         "Add torrent" -> AddPane(vm, { file.launch(arrayOf("*/*")) },
                             { folder(vm.category, null) }, { permission.launch(Manifest.permission.POST_NOTIFICATIONS); vm.enqueue() })
                         "Open file" -> {
@@ -219,23 +228,20 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
 }
 
 @Composable private fun Preferences(vm: TorrentModel, folder: (Category, String?) -> Unit) {
-    var ua by rememberSaveable { mutableStateOf(vm.uaTemplate) }
     var url by rememberSaveable { mutableStateOf(vm.feed) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FolderRows(vm, folder)
         GroupTitle("Search")
         SwitchRow(RowPlace.Alone, "Recent searches", "Turning this off clears your local history.",
             vm.rememberHistory, onChange = vm::changeHistory)
-        GroupTitle("UAtracker")
-        OutlinedTextField(value = ua, onValueChange = { ua = it }, label = { Text("UAtracker search URL") },
-            supportingText = { Text("Paste an HTTPS search or RSS URL with {query}. Leave blank to keep it off.") },
-            modifier = Modifier.fillMaxWidth())
+        SwitchRow(RowPlace.Alone, "Open tracker pages first",
+            "Use the built-in browser for 1337x and RuTracker when searching one site.", vm.useSite, onChange = vm::preferSite)
         GroupTitle("RSS source")
         OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("RSS search URL") },
             supportingText = { Text("Use {query} for the search term. A custom feed appears alongside Nyaa.") },
             modifier = Modifier.fillMaxWidth())
         FlowRow {
-            FamilyButton("Save", { if (vm.saveSources(url, ua)) vm.message = "Search source saved" }, enabled = url != vm.feed || ua != vm.uaTemplate)
+            FamilyButton("Save", { if (vm.saveFeed(url)) vm.message = "Search source saved" }, enabled = url != vm.feed)
             if (url != DEFAULT_FEED) FamilyButton("Use default", { url = DEFAULT_FEED }, kind = ButtonKind.TEXT)
         }
     }

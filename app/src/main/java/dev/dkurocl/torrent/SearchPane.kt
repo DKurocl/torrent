@@ -1,8 +1,5 @@
 package dev.dkurocl.torrent
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -20,11 +17,7 @@ import ua.olex.family.*
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val submit = { focus.clearFocus(); vm.runSearch() }
-    val browse: (String) -> Unit = { url ->
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: ActivityNotFoundException) { messages.show("No browser installed") }
-    }
+    val browse: (String) -> Unit = { openBrowser(context, it, messages) }
     var focusSearch by rememberSaveable { mutableStateOf(vm.searched.isEmpty()) }
     DirectorySearch("Search torrents", vm.query, true, vm::editSearch, {}, { vm.editSearch("") },
         requestKeyboard = focusSearch, onKeyboardRequested = { focusSearch = false }, onSearch = submit)
@@ -69,6 +62,7 @@ import ua.olex.family.*
         groups.flatMap { it.hits }.ranked(vm.sort, vm.seededOnly)
     }
     val state = when {
+        groups.isEmpty() && !loading && vm.tracker?.interactive == true -> Load.Ready(emptyList<Hit>())
         groups.isEmpty() && loading -> Load.Loading
         hits.isEmpty() && groups.none { it.error.isNotEmpty() } && !loading -> Load.Empty
         else -> Load.Ready(hits, refreshing = loading)
@@ -94,12 +88,17 @@ import ua.olex.family.*
                 item {
                     SwitchRow(RowPlace.Alone, "Seeded only", "${results.size} results", vm.seededOnly) { vm.seededOnly = it }
                 }
+                if (groups.isEmpty() && !loading) item {
+                    vm.tracker?.let { tracker -> FamilyButton("Open ${tracker.label}", { vm.openSite(tracker) }) }
+                }
                 items(groups.filter { it.error.isNotBlank() }, key = { it.source.name }) { group ->
                     FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${group.source.label} · ${group.error}", style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FamilyButton("Retry", { vm.request(group.source) }, kind = ButtonKind.TEXT, enabled = group.source !in vm.pending)
-                        group.source.website(vm.searched, vm.uaTemplate)?.let { url ->
+                        val page = if (group.more) group.page + 1 else 1
+                        if (group.source.interactive) FamilyButton("Open in Torrent", { vm.openSite(group.source, page) })
+                        FamilyButton("Retry", { vm.request(group.source, page) }, kind = ButtonKind.TEXT, enabled = group.source !in vm.pending)
+                        group.source.website(vm.searched, page)?.let { url ->
                             FamilyButton("Website", { browse(url) }, kind = ButtonKind.TEXT)
                         }
                     }
@@ -109,7 +108,13 @@ import ua.olex.family.*
                     FamilyRow(RowPlace(i == 0, i == results.lastIndex), hit.title, detail,
                         trailing = hit.page?.let { url ->
                             { HeaderAction(Glyph.OPEN_IN_NEW, "Open ${hit.title} on ${hit.source.label}", { browse(url) }) }
-                        }) { vm.inspect(hit.link) }
+                        }) { vm.inspectHit(hit) }
+                }
+                groups.firstOrNull { it.more && it.error.isEmpty() }?.let { group ->
+                    item {
+                        FamilyButton("More from ${group.source.label}", { vm.request(group.source, group.page + 1) },
+                            Modifier.fillMaxWidth(), glyph = Glyph.ADD, busy = group.source in vm.pending)
+                    }
                 }
             }
         }

@@ -5,7 +5,7 @@ A personal Material 3 Expressive torrent client for Pixel 10 Pro. Android 16 or 
 ## Use it
 
 1. Open **Settings → Download folders** and pick a folder for Series, Movies or Other. You can also pick it while adding the first transfer.
-2. Select a source in **Search** or keep **All**, then submit a title. Tap a result to inspect files or the external link to view its page. You can also paste a magnet link or share a torrent file to Torrent.
+2. Select a source in **Search** or keep **1337x**, then submit a title. Tap a result to inspect files or the external link to view its page. You can also paste a magnet link or share a torrent file to Torrent.
 3. Select a category and the episodes, subtitles or other files you want. The download button shows their combined size.
 4. Follow the transfer in the app or its ongoing notification. The app copies verified files from private storage to the selected folder and preserves the torrent's directory hierarchy. Keep enough space for staging and the destination copy.
 5. Tap **Open** to launch a compatible viewer. If a folder becomes unavailable, grant it again or choose another from the failed transfer, then retry.
@@ -14,11 +14,13 @@ Downloads run one at a time. Pausing keeps pieces on disk. A paused or long-runn
 
 ## Search
 
-**All** sends the submitted query to 1337x, Nyaa, Internet Archive and any configured sources. Choose a single chip before submitting to limit the request. The app reuses results when changing filters, sorts by size or seeds and can hide releases without confirmed seeds. Disable **Recent searches** in Settings to erase the local history and stop saving it.
+**1337x** is selected on first use. The app remembers your source choice. **All** sends the submitted query to 1337x, RuTracker, Nyaa, Internet Archive and any configured sources. Choose a single chip before submitting to limit the request. The app reuses results when changing filters, sorts by size or seeds and can hide releases without confirmed seeds. Disable **Recent searches** in Settings to erase the local history and stop saving it.
 
-- 1337x uses public result pages and reads the magnet only when opening a result. When a source rejects a request, use **Website** to open the search in your browser. You can send a magnet back to Torrent.
+- 1337x searches result pages and loads magnets on demand. Use **More from 1337x** at the end to append results without duplicates.
+- RuTracker uses its forum search. Sign in directly on the tracker if requested.
+- When a tracker needs verification, the single-source search can open its website inside Torrent. Complete the check yourself. Choose **Import results** on the results page, or open a topic and tap **Show files**. Settings can open the website first. WebView manages its own site sessions. Torrent does not copy credentials or cookies into the HTTP client.
+- Some sites reject embedded browsers. The arrow opens your browser where you can share a magnet link back to Torrent. Search and verification depend on the site and network.
 - Nyaa uses its RSS feed. Sharing a Nyaa detail URL also works.
-- UAtracker is off until you add its HTTPS search URL in Settings. Replace the search term with `{query}`. Supports RSS, visible magnet links and direct .torrent links. Sites requiring authentication or JavaScript may need the browser.
 - A custom RSS or Torznab URL adds a separate source. Use public URLs without secrets.
 
 ## Install and update

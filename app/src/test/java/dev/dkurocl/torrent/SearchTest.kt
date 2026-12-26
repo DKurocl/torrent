@@ -50,19 +50,42 @@ class SearchTest {
         assertEquals(setOf(2, 4), files.mediaFiles(true))
     }
 
-    @Test fun supportsConfiguredSearchWithRelativeTorrentsMagnetsAndRss() {
-        val url = "https://example.org/search?q=Linux"
-        assertEquals(url, Tracker.UA.website("Linux", "https://example.org/search?q={query}"))
-        assertNull(Tracker.UA.website("Linux"))
-        val page = """<article><h2>Linux Live</h2><a href="/1.torrent">Download</a></article>
-            <a href="magnet:?xt=urn:btih:ABC">Magnet</a><a href="http://example.org/3.torrent">Other</a>"""
-        val results = parseUaTracker(page.toByteArray(), url)
-        assertEquals(listOf("https://example.org/1.torrent", "magnet:?xt=urn:btih:ABC"), results.map { it.link })
-        assertEquals("Linux Live", results.first().title)
-        val rss = """<rss><channel><item><title>Linux</title><link>https://example.org/1.torrent</link></item></channel></rss>"""
-        assertEquals(Tracker.UA, parseUaTracker(rss.toByteArray(), url).single().source)
+    @Test fun readsRuTrackerTopicSizeAndPeerStats() {
+        assertEquals("https://rutracker.org/forum/tracker.php?nm=%D2%E5%F1%F2+%26+1", Tracker.RU.website("Тест & 1"))
+        val html = """<table><tr><td></td><td></td><td></td>
+            <td><a class="tLink" href="viewtopic.php?t=314">Лінукс</a></td><td></td>
+            <td class="tor-size" data-ts_text="1048576"></td><td>23</td><td>4</td></tr></table>"""
+        val hit = parseRuTracker(html).single()
+        assertEquals("https://rutracker.org/forum/viewtopic.php?t=314", hit.link)
+        assertEquals("1.0 MiB · 23 seeds · 4 leeches", hit.detail)
+        assertEquals(Tracker.RU, detailTracker(hit.link))
+        assertThrows(IllegalStateException::class.java) { parseRuTracker("<input type=password>") }
         assertThrows(IllegalArgumentException::class.java) { feedUrl("https://{query}.example.org", "query") }
-        assertThrows(IllegalStateException::class.java) { parseUaTracker("<html/>".toByteArray(), url) }
+    }
+
+    @Test fun restrictsEmbeddedNavigationToTheSelectedTracker() {
+        listOf("http://1337x.to/", "https://1337x.to.evil.test/", "https://1337x.to@evil.test/",
+            "content://1337x.to/1", "file:///abc", "javascript:alert(1)", "https://1337x.to/../login",
+            "https://rutracker.org/forum/").forEach { assertFalse(it, Tracker.X.allows(it)) }
+        assertEquals(Tracker.X, detailTracker("https://1337x.to/torrent/123/linux/"))
+        assertNull(detailTracker("https://1337x.to/search/linux/1/"))
+    }
+
+    @Test fun importsVisibleSearchAndAppendsNewResultsOnly() {
+        val site = SitePage(Tracker.X, Tracker.X.website("Linux Mint")!!, "Linux Mint")
+        val html = """<table><tr><td><a href="/torrent/23/Linux/">Linux</a></td></tr></table>
+            <div class="pagination"><a href="/search/Linux%20Mint/2/">2</a></div>"""
+        val first = site.importResults(site.url, html)
+        assertTrue(first.more && first.hits.single().fromSite)
+        assertThrows(IllegalArgumentException::class.java) { site.importResults("https://1337x.to/search/other/1/", html) }
+        val second = site.importResults(Tracker.X.website("Linux Mint", 2)!!, html.replace("/23/", "/24/"))
+        assertEquals(2, first.append(second).hits.size)
+        assertFalse(first.append(second).more)
+        val failed = first.append(SourceResults(Tracker.X, emptyList(), "Offline", 2))
+        assertEquals(first.hits, failed.hits)
+        assertEquals(1, failed.page)
+        assertEquals("Offline", failed.error)
+        assertEquals(1, first.append(first.copy(page = 2)).hits.size)
     }
 
     @Test fun acceptsSharedNyaaPagesWithoutRewritingUnrelatedUrls() {

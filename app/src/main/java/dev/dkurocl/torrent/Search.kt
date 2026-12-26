@@ -14,14 +14,17 @@ import org.xml.sax.helpers.DefaultHandler
 import java.net.URLEncoder
 
 enum class Tracker(val label: String) {
-    X("1337x"), NYAA("Nyaa"), UA("UAtracker"), ARCHIVE("Internet Archive"), CUSTOM("RSS");
+    X("1337x"), NYAA("Nyaa"), RU("RuTracker"), ARCHIVE("Internet Archive"), CUSTOM("RSS");
 
-    fun website(query: String, uaTemplate: String = ""): String? {
+    val interactive get() = this == X || this == RU
+
+    fun website(query: String, page: Int = 1): String? {
+        require(page > 0)
         val term = URLEncoder.encode(query, "UTF-8")
         return when (this) {
-            X -> "https://1337x.to/search/${term.replace("+", "%20")}/1/"
+            X -> "https://1337x.to/search/${term.replace("+", "%20")}/$page/"
             NYAA -> "https://nyaa.si/?q=$term"
-            UA -> uaTemplate.takeIf { it.isNotBlank() }?.let { feedUrl(it, query) }
+            RU -> "https://rutracker.org/forum/tracker.php?nm=" + URLEncoder.encode(query, "windows-1251")
             ARCHIVE -> "https://archive.org/search?query=$term"
             CUSTOM -> null
         }
@@ -30,13 +33,23 @@ enum class Tracker(val label: String) {
 
 data class Hit(
     val title: String, val source: Tracker, val link: String, val size: String? = null,
-    val seeds: Int? = null, val peers: Int? = null, val page: String? = null,
+    val seeds: Int? = null, val peers: Int? = null, val page: String? = null, val fromSite: Boolean = false,
 ) {
     val detail = listOfNotNull(size, seeds?.let { "$it seeds" }, peers?.let { "$it leeches" }).joinToString(" · ")
     val bytes = size?.let(::sizeInBytes)
 }
 
-data class SourceResults(val source: Tracker, val hits: List<Hit>, val error: String = "")
+data class SourceResults(
+    val source: Tracker, val hits: List<Hit>, val error: String = "",
+    val page: Int = 1, val more: Boolean = false, val needsBrowser: Boolean = false,
+) {
+    fun append(next: SourceResults): SourceResults {
+        require(source == next.source && next.page == page + 1)
+        if (next.error.isNotEmpty()) return copy(error = next.error, needsBrowser = next.needsBrowser)
+        val merged = (hits + next.hits).distinctBy { it.link }
+        return next.copy(hits = merged, more = next.more && merged.size > hits.size)
+    }
+}
 
 enum class Sort(val label: String) { DEFAULT("Relevance"), SEEDS("Seeds"), SMALL("Smallest"), LARGE("Largest") }
 
@@ -134,32 +147,75 @@ private const val SEARCH_LIMIT = 2 * 1024 * 1024
 private val detailPath = Regex("/torrent/[0-9]+/.*")
 private val nyaaPage = Regex("https://nyaa[.]si/view/([0-9]+)/?(?:[?#].*)?")
 
-internal fun parseUaTracker(data: ByteArray, url: String): List<Hit> {
-    val html = data.decodeToString()
-    val doc = Jsoup.parse(html, url)
-    if (doc.selectFirst("rss, rdf|RDF") != null) return parseFeed(data, Tracker.UA)
-    val hits = doc.select("a[href]").asSequence().mapNotNull { anchor ->
-        val href = anchor.attr("href")
-        val link = when {
-            href.startsWith("magnet:?xt=urn:btih:", true) -> href
-            href.substringBefore('?').endsWith(".torrent", true) ->
-                anchor.absUrl("href").takeIf { it.startsWith("https://") } ?: return@mapNotNull null
-            else -> return@mapNotNull null
-        }
-        val title = anchor.closest("tr, article, li")?.selectFirst("h2, h3, a.title, a.topictitle, [itemprop=name]")?.text()
-            ?: anchor.attr("title").ifBlank { anchor.text() }
-        Hit(title.ifBlank { "Torrent" }, Tracker.UA, link, page = url)
-    }.distinctBy { it.link }.take(75).toList()
-    check(hits.isNotEmpty()) { "No direct links found. Try the website." }
-    return hits
+private val ruTopic = Regex("""(?:https://rutracker[.]org/forum/|/forum/|[.]/)?viewtopic[.]php[?]t=([0-9]+)(?:[&#].*)?""")
+
+internal fun parseRuTracker(html: String): List<Hit> {
+    val doc = Jsoup.parse(html)
+    val hits = doc.select("tr").mapNotNull { row ->
+        val link = row.selectFirst("a.tLink[href*=viewtopic.php]") ?: return@mapNotNull null
+        val id = ruTopic.matchEntire(link.attr("href"))?.groupValues?.get(1) ?: return@mapNotNull null
+        val url = "https://rutracker.org/forum/viewtopic.php?t=$id"
+        val size = row.selectFirst("td.tor-size")?.attr("data-ts_text")?.toLongOrNull()
+        fun count(column: Int) = row.selectFirst("td:nth-child($column)")?.text()?.filter(Char::isDigit)?.toIntOrNull()
+        Hit(link.text(), Tracker.RU, url, size?.let(::amount), count(7), count(8), url)
+    }
+    if (hits.isEmpty() && doc.selectFirst("input[type=password]") != null) error("Sign in on RuTracker to search")
+    check(hits.isNotEmpty() || doc.text().contains("не найден", ignoreCase = true)) {
+        "Open RuTracker to see the results"
+    }
+    return hits.distinctBy { it.link }.take(75)
 }
 
-internal fun parse1337x(html: String): List<Hit> {
+internal val Tracker.host get() = when (this) {
+    Tracker.X -> "1337x.to"
+    Tracker.RU -> "rutracker.org"
+    else -> error("No built-in browser for $label")
+}
+
+internal fun Tracker.allows(url: String): Boolean {
+    if (!interactive || !url.startsWith("https://$host/") || '\\' in url) return false
+    return try {
+        val uri = java.net.URI(url)
+        uri.rawAuthority == host && uri.path.split('/').none { it == "." || it == ".." }
+    } catch (_: java.net.URISyntaxException) { false }
+}
+
+internal fun detailTracker(url: String): Tracker? = when {
+    Tracker.X.allows(url) && detailPath.matches(url.removePrefix("https://1337x.to")) -> Tracker.X
+    Tracker.RU.allows(url) && ruTopic.matches(url) -> Tracker.RU
+    else -> null
+}
+
+internal fun SitePage.importResults(displayedUrl: String, html: String): SourceResults {
+    require(tracker.allows(displayedUrl) && html.length <= 1_048_576)
+    val parsed = when (tracker) {
+        Tracker.X -> {
+            val path = java.net.URI(displayedUrl).rawPath
+            val term = path.removePrefix("/search/").trimEnd('/').substringBeforeLast('/')
+            require(path.startsWith("/search/") && java.net.URLDecoder.decode(term, "UTF-8") == query) {
+                "Return to the original search before importing."
+            }
+            val number = path.trimEnd('/').substringAfterLast('/').toIntOrNull()
+            require(number != null && number > 0)
+            parse1337xPage(html, number)
+        }
+        Tracker.RU -> {
+            require(java.net.URI(displayedUrl).path == "/forum/tracker.php") { "Open RuTracker search results first." }
+            SourceResults(tracker, parseRuTracker(html))
+        }
+        else -> error("Unsupported site")
+    }
+    return parsed.copy(hits = parsed.hits.map { it.copy(fromSite = true) })
+}
+
+internal fun parse1337x(html: String): List<Hit> = parse1337xPage(html, 1).hits
+
+internal fun parse1337xPage(html: String, pageNumber: Int): SourceResults {
     val doc = Jsoup.parse(html)
     val hits = doc.select("tr").mapNotNull { row ->
         val anchor = row.selectFirst("td a[href^=/torrent/]") ?: return@mapNotNull null
         val path = anchor.attr("href")
-        if (!path.matches(detailPath) || anchor.text().isBlank()) return@mapNotNull null
+        if (!path.matches(detailPath) || !Tracker.X.allows("https://1337x.to$path") || anchor.text().isBlank()) return@mapNotNull null
         val page = "https://1337x.to$path"
         fun count(column: String) = row.selectFirst(column)?.text()?.replace(",", "")?.toIntOrNull()
         Hit(anchor.text(), Tracker.X, page, row.selectFirst("td.coll-4")?.ownText(),
@@ -168,7 +224,10 @@ internal fun parse1337x(html: String): List<Hit> {
     check(hits.isNotEmpty() || doc.text().contains("No results", ignoreCase = true)) {
         "Could not read the results. Try the website."
     }
-    return hits.distinctBy { it.link }.take(75)
+    val more = doc.select(".pagination a[href]").any {
+        it.attr("href").substringBefore('?').trimEnd('/').substringAfterLast('/').toIntOrNull() == pageNumber + 1
+    }
+    return SourceResults(Tracker.X, hits.distinctBy { it.link }.take(75), page = pageNumber, more = more)
 }
 
 internal fun magnetFromPage(html: String): String =
@@ -178,28 +237,30 @@ internal fun magnetFromPage(html: String): String =
 
 internal fun resolveDownload(source: String): String =
     when {
-        source.startsWith("https://1337x.to/torrent/") -> magnetFromPage(getBytes(source, SEARCH_LIMIT).decodeToString())
+        detailTracker(source) != null -> magnetFromPage(getBytes(source, SEARCH_LIMIT).decodeToString())
         nyaaPage.matches(source) -> nyaaPage.replace(source, "https://nyaa.si/download/$1.torrent")
         else -> source
     }
 
-internal suspend fun search(tracker: Tracker, query: String, feed: String, uaTemplate: String): SourceResults {
+internal suspend fun search(tracker: Tracker, query: String, feed: String, page: Int = 1): SourceResults {
     return try {
-        val hits = runInterruptible(Dispatchers.IO) {
+        runInterruptible(Dispatchers.IO) {
             when (tracker) {
-                Tracker.UA -> {
-                    val url = checkNotNull(tracker.website(query, uaTemplate))
-                    parseUaTracker(getBytes(url, SEARCH_LIMIT), url)
+                Tracker.X -> {
+                    val url = checkNotNull(tracker.website(query, page))
+                    parse1337xPage(getBytes(url, SEARCH_LIMIT).decodeToString(), page)
                 }
-                Tracker.ARCHIVE -> archive(query)
-                Tracker.X -> parse1337x(getBytes(checkNotNull(tracker.website(query)), SEARCH_LIMIT).decodeToString())
+                Tracker.RU -> {
+                    val url = checkNotNull(tracker.website(query))
+                    SourceResults(tracker, parseRuTracker(String(getBytes(url, SEARCH_LIMIT), charset("windows-1251"))))
+                }
+                Tracker.ARCHIVE -> SourceResults(tracker, archive(query))
                 Tracker.NYAA, Tracker.CUSTOM -> {
                     val template = if (tracker == Tracker.NYAA) DEFAULT_FEED else feed
-                    parseFeed(getBytes(feedUrl(template, query), SEARCH_LIMIT), tracker)
+                    SourceResults(tracker, parseFeed(getBytes(feedUrl(template, query), SEARCH_LIMIT), tracker))
                 }
             }
         }
-        SourceResults(tracker, hits)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -209,6 +270,6 @@ internal suspend fun search(tracker: Tracker, query: String, feed: String, uaTem
             is org.xml.sax.SAXException -> "Could not read this feed"
             else -> e.message ?: "Source unavailable"
         }
-        SourceResults(tracker, emptyList(), message)
+        SourceResults(tracker, emptyList(), message, page, needsBrowser = tracker.interactive && e is BrowserRequired)
     }
 }

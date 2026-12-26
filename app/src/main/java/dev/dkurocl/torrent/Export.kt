@@ -14,6 +14,7 @@ class Exporter(private val store: Store) {
         check(root != null && root.isDirectory) { "Folder unavailable. Restore folder access and retry." }
         val parent = store.stage(task.id).canonicalFile
         val dirs = mutableMapOf("" to root)
+        val buffer = ByteArray(256 * 1024)
         var done = 0L
         for (entry in task.files) {
             checkActive()
@@ -23,6 +24,7 @@ class Exporter(private val store: Store) {
             }
             if (entry.copied && existing?.exists() == true && existing.length() == entry.size) {
                 done += entry.size
+                report(done)
                 continue
             }
             val file = File(parent, entry.path).canonicalFile
@@ -48,7 +50,6 @@ class Exporter(private val store: Store) {
                 ?: error("Could not open destination")
             stream.use { out ->
                 file.inputStream().use { input ->
-                    val buffer = ByteArray(256 * 1024)
                     while (true) {
                         checkActive()
                         val n = input.read(buffer)

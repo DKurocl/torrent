@@ -191,6 +191,16 @@ class TorrentModel(app: Application) : AndroidViewModel(app) {
             finally { submitting = false }
         }
     }
+    fun pauseQueue(pause: Boolean) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.pauseQueue(pause) }
+                if (!pause && store.tasks.value.any { it.phase.active }) TransferService.wake(store.context)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { message = e.message ?: "Could not update the queue" }
+        }
+    }
+
     fun toggle(task: Task) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {

@@ -46,6 +46,49 @@ class AndroidFlowTest {
         assertArrayEquals(draft.bytes, File(store.dir(task.id), "metadata").readBytes())
     }
 
+    @Test fun bulkPauseAndResumeKeepFailuresAndCompletedJobsUntouched() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = Store(app)
+        val entry = Entry(0, "film.mkv", 1024)
+        val files = listOf(entry)
+        fun add(i: Int, phase: Phase) {
+            store.add(Draft(byteArrayOf(i.toByte()), "Film $i", files), files, Category.Movies, "content://test/tree/main")
+            store.change(store.tasks.value.last().id) { it.copy(phase = phase) }
+        }
+        add(1, Phase.Downloading)
+        add(2, Phase.Queued)
+        add(3, Phase.Failed)
+        add(4, Phase.Ready)
+        store.pauseQueue(true)
+        assertEquals(listOf(Phase.Paused, Phase.Paused, Phase.Failed, Phase.Ready), store.tasks.value.takeLast(4).map { it.phase })
+        store.pauseQueue(false)
+        val restored = Store(app)
+        assertEquals(listOf(Phase.Queued, Phase.Queued, Phase.Failed, Phase.Ready), restored.tasks.value.takeLast(4).map { it.phase })
+    }
+
+    @Test fun blocksDuplicateSelectionsButAllowsDifferentFilesAndDestinations() {
+        val store = Store(RuntimeEnvironment.getApplication())
+        val files = listOf(Entry(0, "1.mkv", 100), Entry(1, "2.mkv", 200))
+        val draft = Draft(byteArrayOf(7), "Bundle", files)
+        fun enqueue(i: Int, dest: String) = store.add(draft, listOf(files[i]), Category.Series, dest)
+        enqueue(0, "first")
+        assertThrows(IllegalArgumentException::class.java) { enqueue(0, "first") }
+        enqueue(1, "first")
+        enqueue(0, "other")
+        assertEquals(3, store.tasks.value.count { it.name == draft.name })
+    }
+
+    @Test fun persistsIndependentSpeedLimits() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = Store(app)
+        val limits = RateLimits(5 * 1024 * 1024, 128 * 1024)
+        store.setLimits(limits)
+        assertEquals(limits, Store(app).limits.value)
+        assertEquals("Unlimited", rateLabel(0))
+        assertEquals("128 KiB/s", rateLabel(limits.upload))
+        assertThrows(IllegalArgumentException::class.java) { RateLimits(-1) }
+    }
+
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun opensPixelTransferScreen() {
         Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
             val root = controller.get().window.decorView

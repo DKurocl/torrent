@@ -8,8 +8,12 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.unit.Density
 import org.junit.Rule
 import org.junit.Test
@@ -69,6 +73,11 @@ class GalleryTest {
         capture("Results")
         compose.runOnIdle { model.screen = "Settings" }
         capture("Settings")
+        compose.onNodeWithText("Download limit").performScrollTo().performClick()
+        capture("Limits")
+        compose.onNodeWithText("Download limit").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
         compose.runOnIdle { model.screen = "Transfers"; model.adding = true }
         capture("Add")
         compose.runOnIdle {
@@ -82,9 +91,11 @@ class GalleryTest {
             model.closeAdd()
             val task = Task("1", "Big Buck Bunny", Category.Movies, "Movies", files, Phase.Downloading)
             model.store.tasks.value = listOf(task, task.copy(id = "2", name = "Debian Live", phase = Phase.Ready, category = Category.Other, folder = "Downloads"))
-            model.store.meter.value = Meter(task.id, 512_000_000, task.size, 4_200_000)
+            model.store.meter.value = Meter(task.id, 512_000_000, task.size, 4_200_000, 24, 9, 512_000)
         }
         capture("Transfers")
+        compose.onNodeWithTag("transfers")
+            .performScrollToNode(hasText("Open"))
         compose.onNodeWithText("Open").performScrollTo().performClick()
         compose.onNodeWithText("Open file").assertExists()
         capture("Open")

@@ -1,6 +1,7 @@
 package dev.dkurocl.torrent
 
 import android.content.Context
+import androidx.core.database.sqlite.transaction
 import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import android.content.ContentValues
@@ -17,7 +18,18 @@ data class Task(val id: String, val name: String, val category: Category, val fo
     val files: List<Entry>, val phase: Phase, val error: String = "", val verified: Boolean = false) {
     val size = files.sumOf { it.size }
 }
-data class Meter(val id: String, val bytes: Long, val total: Long, val speed: Int = 0)
+data class Meter(
+    val id: String, val bytes: Long, val total: Long, val speed: Int = 0,
+    val peers: Int? = null, val seeds: Int = 0, val upload: Int = 0,
+)
+
+data class RateLimits(val download: Int = 0, val upload: Int = 0) {
+    init { require(download >= 0 && upload >= 0) }
+}
+
+internal val rateOptions = listOf(0, 128, 256, 512, 1024, 2048, 5120, 10240, 20480, 51200).map { it * 1024 }
+internal fun rateLabel(rate: Int) = if (rate == 0) "Unlimited" else "${amount(rate.toLong())}/s"
+
 val Phase.active get() = this == Phase.Queued || this == Phase.Downloading || this == Phase.Moving
 
 fun safeParts(path: String): List<String> = path.split('/').also { parts ->
@@ -48,10 +60,21 @@ private class QueueDb(context: Context) : SQLiteOpenHelper(context, "queue.db", 
         }
     }
     fun delete(id: String) { writableDatabase.delete("job", "id=?", arrayOf(id)) }
+    fun updatePhases(changed: List<Task>) {
+        writableDatabase.transaction {
+            for (task in changed) {
+                val values = ContentValues().apply {
+                    put("phase", task.phase.name)
+                    put("error", task.error)
+                }
+                check(update("job", values, "id=?", arrayOf(task.id)) == 1)
+            }
+        }
+    }
+
     fun write(task: Task, previous: Task?) {
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.transaction {
             val row = ContentValues().apply {
                 put("id", task.id); put("name", task.name); put("category", task.category.name); put("folder", task.folder)
                 put("phase", task.phase.name); put("error", task.error); put("verified", task.verified)
@@ -67,8 +90,7 @@ private class QueueDb(context: Context) : SQLiteOpenHelper(context, "queue.db", 
                     check(db.insertWithOnConflict("entry", null, values, SQLiteDatabase.CONFLICT_REPLACE) >= 0)
                 }
             }
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
     }
 }
 
@@ -77,6 +99,27 @@ class Store internal constructor(val context: Context) {
     private val db = QueueDb(context)
     val tasks = MutableStateFlow(db.load())
     val meter = MutableStateFlow<Meter?>(null)
+    val limits = MutableStateFlow(RateLimits(prefs.getInt("downloadRate", 0), prefs.getInt("uploadRate", 0)))
+
+    fun setLimits(next: RateLimits) {
+        prefs.edit().putInt("downloadRate", next.download).putInt("uploadRate", next.upload).apply()
+        limits.value = next
+    }
+
+    @Synchronized fun pauseQueue(pause: Boolean, reason: String = "") {
+        val changed = tasks.value.mapNotNull { task ->
+            when {
+                pause && task.phase.active -> task.copy(phase = Phase.Paused, error = reason)
+                !pause && task.phase == Phase.Paused -> task.copy(phase = Phase.Queued, error = "")
+                else -> null
+            }
+        }
+        if (changed.isEmpty()) return
+        db.updatePhases(changed)
+        val byId = changed.associateBy { it.id }
+        tasks.value = tasks.value.map { byId[it.id] ?: it }
+    }
+
     fun dir(id: String) = File(context.filesDir, "jobs/$id")
     fun stage(id: String) = File(dir(id), "payload")
     @Synchronized fun change(id: String, edit: (Task) -> Task) {
@@ -104,6 +147,13 @@ class Store internal constructor(val context: Context) {
     }
     @Synchronized fun add(draft: Draft, files: List<Entry>, category: Category, folder: String) {
         require(files.isNotEmpty() && folder.isNotBlank())
+        val duplicate = tasks.value.any { task ->
+            task.phase != Phase.Ready && task.name == draft.name && task.folder == folder &&
+                task.files.size == files.size && task.files.indices.all { task.files[it].index == files[it].index } &&
+                File(dir(task.id), "metadata").let { it.isFile && it.length() == draft.bytes.size.toLong() &&
+                    it.readBytes().contentEquals(draft.bytes) }
+        }
+        require(!duplicate) { "These files are already in the queue" }
         val id = UUID.randomUUID().toString()
         check(dir(id).mkdirs())
         try {

@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ua.olex.family.*
@@ -39,6 +40,7 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
         var choosingCategory by rememberSaveable { mutableStateOf(Category.Series.name) }
         var repairing by rememberSaveable { mutableStateOf<String?>(null) }
         var opened by remember { mutableStateOf<Task?>(null) }
+        var ratePage by rememberSaveable { mutableStateOf<String?>(null) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) vm.setFolder(Category.valueOf(choosingCategory), uri, repairing)
             repairing = null
@@ -65,13 +67,15 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
             site != null -> site.tracker.label
             vm.adding -> "Add torrent"
             opened != null -> "Open file"
+            ratePage != null -> ratePage
             else -> null
         }
         val back: () -> Unit = {
             when {
                 vm.site != null -> vm.closeSite()
                 vm.adding -> vm.closeAdd()
-                else -> opened = null
+                opened != null -> opened = null
+                else -> ratePage = null
             }
         }
         BackHandler(enabled = path == null && vm.screen != "Transfers") { vm.screen = "Transfers" }
@@ -92,6 +96,11 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
                     if (canAdd) FamilyFab("Add torrent", Glyph.ADD, fab, { vm.adding = true })
                 }, fab = fab.takeIf { canAdd },
                 actions = {
+                    if (title == "Transfers" && canAdd) {
+                        val jobs by vm.store.tasks.collectAsState()
+                        if (jobs.any { it.phase.active }) HeaderAction(Glyph.PAUSE, "Pause all", { vm.pauseQueue(true) })
+                        if (jobs.any { it.phase == Phase.Paused }) HeaderAction(Glyph.PLAY_ARROW, "Resume all paused", { vm.pauseQueue(false) })
+                    }
                     if (title == "Search") HeaderAction(Glyph.ADD, "Add torrent", { vm.adding = true })
                 }
             ) {
@@ -108,7 +117,8 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
                                 }
                             }
                         }
-                        "Settings" -> Preferences(vm, folder)
+                        "Settings" -> Preferences(vm, folder) { ratePage = it }
+                        "Download limit", "Upload limit" -> RatePage(vm.store, title == "Download limit")
                         "Search" -> SearchPane(vm, messages)
                         else -> Transfers(vm, folder) {
                             if (it.files.size == 1) openFile(it.files.first()) else opened = it
@@ -139,7 +149,7 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
     }
     val (queue, completed) = remember(jobs) { jobs.partition { it.phase != Phase.Ready } }
     var filter by rememberSaveable { mutableStateOf(0) }
-    LazyColumn(contentPadding = PaddingValues(bottom = 80.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.testTag("transfers"), contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(listOf("All · ${jobs.size}", "Queue · ${queue.size}", "Completed · ${completed.size}")) { index, text ->
@@ -208,9 +218,18 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
     RollingNumber("${percent(meter.bytes, meter.total)}%", MaterialTheme.typography.displaySmall, tabular = true)
     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
     val seconds = if (meter.speed > 0) (meter.total - meter.bytes).coerceAtLeast(0) / meter.speed else 0
-    val remaining = if (seconds >= 60) " · ${(seconds / 60.0).roundToLong()} min left" else ""
-    Text(amount(meter.bytes) + (if (meter.speed > 0) " · ${amount(meter.speed.toLong())}/s$remaining" else ""),
-        style = MaterialTheme.typography.bodyMedium)
+    val remaining = when {
+        seconds >= 3600 -> " · ${seconds / 3600} h ${seconds % 3600 / 60} min left"
+        seconds >= 60 -> " · ${(seconds / 60.0).roundToLong()} min left"
+        seconds > 0 -> " · $seconds s left"
+        else -> ""
+    }
+    val speed = if (meter.peers != null || meter.speed > 0) " · ${rateLabelForTransfer(meter)}$remaining" else ""
+    Text(amount(meter.bytes) + speed, style = MaterialTheme.typography.bodyMedium)
+    meter.peers?.let { peers ->
+        Text("$peers peers · ${meter.seeds} seeds · ${amount(meter.upload.toLong())}/s up",
+            style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable private fun FolderRows(vm: TorrentModel, choose: (Category, String?) -> Unit) {
@@ -227,10 +246,30 @@ private val tabs = listOf(NavItem("Transfers", "download"), NavItem("Search", "s
     })
 }
 
-@Composable private fun Preferences(vm: TorrentModel, folder: (Category, String?) -> Unit) {
+@Composable private fun RatePage(store: Store, download: Boolean) {
+    val limits by store.limits.collectAsState()
+    val current = if (download) limits.download else limits.upload
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(UiTokens.rowGap)) {
+        itemsIndexed(rateOptions) { i, rate ->
+            FamilyRow(RowPlace(i == 0, i == rateOptions.lastIndex), rateLabel(rate), null, selected = rate == current,
+                leading = { RadioButton(selected = rate == current, onClick = null) }) {
+                store.setLimits(if (download) limits.copy(download = rate) else limits.copy(upload = rate))
+            }
+        }
+    }
+}
+
+@Composable private fun Preferences(vm: TorrentModel, folder: (Category, String?) -> Unit, ratePage: (String) -> Unit) {
     var url by rememberSaveable { mutableStateOf(vm.feed) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FolderRows(vm, folder)
+        val limits by vm.store.limits.collectAsState()
+        FamilyGroup("Transfer speed", listOf(
+            { place -> FamilyRow(place, "Download limit", rateLabel(limits.download),
+                leading = { AccentDisc(Glyph.DOWNLOAD, Accent.CONNECTION) }) { ratePage("Download limit") } },
+            { place -> FamilyRow(place, "Upload limit", rateLabel(limits.upload),
+                leading = { AccentDisc(Glyph.UPLOAD, Accent.BATTERY) }) { ratePage("Upload limit") } }
+        ))
         GroupTitle("Search")
         SwitchRow(RowPlace.Alone, "Recent searches", "Turning this off clears your local history.",
             vm.rememberHistory, onChange = vm::changeHistory)

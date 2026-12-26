@@ -61,7 +61,8 @@ class TransferService : Service() {
                 store.change(task.id) { it.copy(verified = true) }
             }
             store.change(task.id) { if (it.phase.active) it.copy(phase = Phase.Moving) else it }
-            val moving = store.tasks.value.first { it.id == task.id }
+            checkActive()
+            val moving = store.tasks.value.firstOrNull { it.id == task.id && it.phase == Phase.Moving } ?: return
             update(moving, Meter(task.id, 0, task.size), true)
             var previous = 0L
             Exporter(store).copy(moving, ::checkActive) { bytes ->
@@ -87,20 +88,31 @@ class TransferService : Service() {
         var activeHandle: TorrentHandle? = null
         var finished = false
         var lastSnapshot = SystemClock.elapsedRealtime()
+        val downloading = task.copy(phase = Phase.Downloading)
+        var applied: RateLimits? = null
+        fun applyLimits() {
+            val next = store.limits.value
+            if (next == applied) return
+            session.downloadRateLimit(next.download)
+            session.uploadRateLimit(next.upload)
+            applied = next
+        }
         try {
             session.start()
+            applyLimits()
             session.startDht()
             session.download(info, directory, resumeFile.takeIf { it.isFile }, priorities, null, torrent_flags_t())
             var missing = 0
             while (true) {
                 checkActive()
+                applyLimits()
                 val handle = activeHandle ?: session.find(info.infoHash())
                 if (handle != null && handle.isValid) {
                     activeHandle = handle
                     val status = handle.status(true)
                     check(!status.errorCode().isError) { status.errorCode().message }
-                    update(task.copy(phase = Phase.Downloading),
-                        Meter(task.id, status.totalWantedDone(), task.size, status.downloadPayloadRate()))
+                    update(downloading, Meter(task.id, status.totalWantedDone(), task.size, status.downloadPayloadRate(),
+                        status.numPeers(), status.numSeeds(), status.uploadPayloadRate()))
                     if (status.isFinished && status.totalWantedDone() >= task.size) {
                         finished = true
                         break
@@ -123,7 +135,8 @@ class TransferService : Service() {
         store.meter.value = meter
         val now = SystemClock.elapsedRealtime()
         val state = Triple(task.id, task.phase, percent(meter.bytes, meter.total))
-        if (force || (state != noticeState && now - lastNotice >= 2000)) {
+        if (force || state.first != noticeState?.first || state.second != noticeState?.second ||
+            (state != noticeState && now - lastNotice >= 2000) || now - lastNotice >= 10000) {
             manager.notify(NOTICE, notification(task, meter))
             noticeState = state
             lastNotice = now
@@ -136,9 +149,10 @@ class TransferService : Service() {
             .setOngoing(true).addExtras(android.os.Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
         if (task != null && meter != null) {
             val pct = percent(meter.bytes, meter.total)
+            val detail = if (task.phase == Phase.Downloading) rateLabelForTransfer(meter) else folderLabel(task.folder)
             builder.setShortCriticalText("$pct%").setStyle(Notification.ProgressStyle()
                 .addProgressSegment(Notification.ProgressStyle.Segment(100)).setProgress(pct))
-                .setContentText("${task.phase.name} · $pct% · ${folderLabel(task.folder)}")
+                .setContentText("${task.phase.name} · $pct% · $detail")
             val pause = Intent(this, TransferService::class.java).setAction(PAUSE).putExtra("id", task.id)
             builder.addAction(Notification.Action.Builder(null, "Pause",
                 PendingIntent.getService(this, 1, pause, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())
@@ -146,9 +160,7 @@ class TransferService : Service() {
         return builder.build()
     }
     override fun onTimeout(startId: Int, fgsType: Int) {
-        store.tasks.value.filter { it.phase.active }.forEach { job -> store.change(job.id) {
-            it.copy(phase = Phase.Paused, error = "Android paused background transfers. Resume when ready.")
-        } }
+        store.pauseQueue(true, "Android paused background transfers. Resume when ready.")
         stopSelf()
     }
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
@@ -160,3 +172,9 @@ class TransferService : Service() {
     }
 }
 internal fun percent(done: Long, total: Long) = if (total <= 0) 0 else (done.toDouble() / total * 100).toInt().coerceIn(0, 100)
+
+internal fun rateLabelForTransfer(meter: Meter): String = when {
+    meter.speed > 0 -> "${amount(meter.speed.toLong())}/s"
+    meter.peers == 0 -> "Finding peers"
+    else -> "Waiting for data"
+}

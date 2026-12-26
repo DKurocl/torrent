@@ -5,6 +5,14 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 
 class TransferRulesTest {
+    @Test fun filtersFilesWithoutChangingTheirIndices() {
+        val entries = listOf(Entry(3, "S01/intro.mkv", 1), Entry(7, "S02/01.MKV", 2), Entry(9, "S02/01.ass", 3))
+        assertEquals(listOf(7, 9), entries.matching(" s02 ").map { it.index })
+        assertEquals(listOf(3, 7), entries.matching(".mkv").map { it.index })
+        assertTrue(entries.matching("missing").isEmpty())
+        assertSame(entries, entries.matching(""))
+    }
+
     @Test fun keepsSeasonHierarchyAndUnicode() {
         assertEquals(listOf("Серіал", "Season 01", "01.srt"), safeParts("Серіал/Season 01/01.srt"))
     }

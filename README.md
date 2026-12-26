@@ -6,9 +6,11 @@ A personal Material 3 Expressive torrent client for Pixel 10 Pro. Android 16 or 
 
 1. Open **Settings → Download folders** and pick a folder for Series, Movies or Other. You can also pick it while adding the first transfer.
 2. Select a source in **Search** or keep **1337x**, then submit a title. Tap a result to inspect files or the external link to view its page. You can also paste a magnet link or share a torrent file to Torrent.
-3. Select a category and the episodes, subtitles or other files you want. The download button shows their combined size.
+3. Select a category and the episodes, subtitles or other files you want. Filter by path to select or clear matching files without touching hidden selections. Video only and Video + subs apply to the full list. Check the combined size on the download button.
 4. Follow the transfer in the app or its ongoing notification. The app copies verified files from private storage to the selected folder and preserves the torrent's directory hierarchy. Keep enough space for staging and the destination copy.
 5. Tap **Open** to launch a compatible viewer. If a folder becomes unavailable, grant it again or choose another from the failed transfer, then retry.
+
+Use the controls in the Transfers header to pause the queue or resume every paused job. Failed jobs still need a separate retry. The app checks for an identical pending selection in the same folder before adding it. The active card shows payload rates, peer and seed counts and an estimated time when data is flowing. Adjust download and upload limits under **Settings → Transfer speed**. The running download picks up changes automatically.
 
 Downloads run one at a time. Pausing keeps pieces on disk. A paused or long-running transfer saves fast-resume data. When a snapshot is missing or stale, the engine can recheck the files. Transfer data is local. Search runs only on submission or when selecting an uncached source for a submitted search. The client stops its peer session after downloading.
 

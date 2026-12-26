@@ -16,8 +16,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Install SDK
-        run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
+      - name: Verify Android SDK
+        run: test -f "$ANDROID_HOME/platforms/android-37.1/android.jar"
       - name: Verify selective BitTorrent download over loopback
         shell: bash
         run: |

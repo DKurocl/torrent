@@ -1,5 +1,6 @@
 package dev.dkurocl.torrent
 
+import android.app.Application
 import android.content.Context
 import androidx.core.database.sqlite.transaction
 import android.net.Uri
@@ -94,6 +95,10 @@ private class QueueDb(context: Context) : SQLiteOpenHelper(context, "queue.db", 
     }
 }
 
+class TorrentApplication : Application() {
+    val store by lazy { Store(this) }
+}
+
 class Store internal constructor(val context: Context) {
     val prefs = context.getSharedPreferences("torrent", Context.MODE_PRIVATE)
     private val db = QueueDb(context)
@@ -164,9 +169,6 @@ class Store internal constructor(val context: Context) {
         } catch (e: Exception) { dir(id).deleteRecursively(); throw e }
     }
     companion object {
-        @Volatile private var instance: Store? = null
-        fun get(context: Context) = instance ?: synchronized(this) {
-            instance ?: Store(context.applicationContext).also { instance = it }
-        }
+        fun get(context: Context): Store = (context.applicationContext as TorrentApplication).store
     }
 }
